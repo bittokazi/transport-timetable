@@ -1,9 +1,13 @@
 package com.ams.frontend.app.secure.dashboard.feedback.components
 
 import com.ams.frontend.app.secure.dashboard.feedback.FeedbackService
+import com.ams.frontend.base.AppEngine
+import com.ams.frontend.base.AppEngine.APP_DASHBOARD_FEEDBACK_VIEW_ROUTE
+import com.ams.frontend.base.components.formatFeedbackTimestamp
 import com.ams.frontend.base.models.BaseList
 import com.ams.frontend.base.models.Feedback
 import com.ams.frontend.base.models.FeedbackStatus
+import com.ams.frontend.base.models.RoleEnum
 import com.bittokazi.kvision.spa.framework.base.common.SpaAppEngine.routing
 import com.bittokazi.kvision.spa.framework.base.components.form.FormSelectInput
 import com.bittokazi.kvision.spa.framework.base.components.form.selectInputComponent
@@ -48,6 +52,8 @@ class FeedbackListComponent : SimplePanel() {
     }
 
     fun tableContent(feedbackList: BaseList<Feedback>): Div {
+        val canResolve =
+            AppEngine.authService.user?.roles?.any { it.roleKey == RoleEnum.ROLE_SUPER_ADMIN.name } == true
         return Div(className = "row mb-3") {
             div(className = "table-responsive") {
                 table(className = "table table-hover my-0") {
@@ -64,16 +70,37 @@ class FeedbackListComponent : SimplePanel() {
                     }
 
                     tbody {
-                        feedbackList.data.forEach { feedback ->
+                        feedbackList.data.forEachIndexed { index, feedback ->
                             tr {
-                                td { content = feedback.id.toString() }
+                                td { content = (index+((page-1)*10)+1).toString() }
                                 td { content = "${feedback.user.firstName} ${feedback.user.lastName}" }
                                 td { content = feedback.user.email }
-                                td { content = feedback.status.toString() }
-                                td { content = feedback.createdAt ?: "-" }
-                                td { content = feedback.content }
                                 td {
-                                    if (feedback.status == FeedbackStatus.CREATED) {
+                                    val (label, style) =
+                                        when (feedback.status) {
+                                            FeedbackStatus.CREATED -> "OPEN" to "bg-primary"
+                                            FeedbackStatus.RESOLVED -> "RESOLVED" to "bg-success"
+                                        }
+                                    span(label, className = "badge rounded-pill $style")
+                                }
+                                td {
+                                    val timestamp = formatFeedbackTimestamp(feedback.createdAt)
+                                    content = timestamp.display
+                                    setAttribute("title", timestamp.full)
+                                }
+                                td {
+                                    content =
+                                        feedback.content
+                                            .replace(Regex("\\s+"), " ")
+                                            .let { text -> if (text.length > 30) "${text.take(30)}..." else text }
+                                }
+                                td {
+                                    button(text = "View", className = "btn btn-sm btn-outline-primary me-2") {
+                                        onClick {
+                                            routing.navigate(APP_DASHBOARD_FEEDBACK_VIEW_ROUTE(feedback.id.toString()))
+                                        }
+                                    }
+                                    if (canResolve && feedback.status == FeedbackStatus.CREATED) {
                                         button(text = "Resolve", className = "btn btn-sm btn-primary") {
                                             onClick {
                                                 FeedbackService.resolve(feedback.id!!).then {
@@ -81,7 +108,7 @@ class FeedbackListComponent : SimplePanel() {
                                                 }
                                             }
                                         }
-                                    } else {
+                                    } else if (canResolve && feedback.status == FeedbackStatus.RESOLVED) {
                                         span(className = "text-success") { content = "Resolved" }
                                     }
                                 }
@@ -112,27 +139,29 @@ class FeedbackListComponent : SimplePanel() {
     }
 
     init {
-        div {
-            div(className = "row mb-3") {
-                div(className = "col-md-3") {
-                    add(
-                        selectInputComponent(
-                            statusFilterInput,
-                            listOf(
-                                "" to "All",
-                                FeedbackStatus.CREATED.name to FeedbackStatus.CREATED.name,
-                                FeedbackStatus.RESOLVED.name to FeedbackStatus.RESOLVED.name
+        if (AppEngine.authService.user?.roles?.first()?.roleKey == RoleEnum.ROLE_SUPER_ADMIN.name) {
+            div {
+                div(className = "row mb-3") {
+                    div(className = "col-md-3") {
+                        add(
+                            selectInputComponent(
+                                statusFilterInput,
+                                listOf(
+                                    "" to "All",
+                                    FeedbackStatus.CREATED.name to FeedbackStatus.CREATED.name,
+                                    FeedbackStatus.RESOLVED.name to FeedbackStatus.RESOLVED.name
+                                ),
+                                "",
                             ),
-                            "",
-                        ),
-                    )
+                        )
+                    }
                 }
-            }
 
-            statusFilterInput.input.onChange {
-                statusFilter = statusFilterInput.getValue() ?: ""
-                page = 1
-                getFeedbacks()
+                statusFilterInput.input.onChange {
+                    statusFilter = statusFilterInput.getValue() ?: ""
+                    page = 1
+                    getFeedbacks()
+                }
             }
         }
         div {

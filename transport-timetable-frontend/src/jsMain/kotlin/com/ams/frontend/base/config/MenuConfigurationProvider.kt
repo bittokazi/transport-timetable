@@ -44,12 +44,29 @@ class MenuConfigurationProvider : MenuProvider {
                         accessCheckOnly = true
                     ),
                 )
+                menuItems.add(
+                    MenuItem(
+                        "",
+                        AppEngine.APP_DASHBOARD_FEEDBACK_VIEW_ROUTE(":id"),
+                        "",
+                        accessCheckOnly = true
+                    ),
+                )
             }
 
             RoleEnum.ROLE_USER -> {
                 menuItems.add(MenuItem("Dashboard", AppEngine.APP_DASHBOARD_ROUTE, "home", listOf()))
                 menuItems.add(MenuItem("My Profile", SpaAppEngine.APP_DASHBOARD_ACCOUNT_SETTINGS_ROUTE, "user", listOf()))
                 menuItems.add(MenuItem("Send Feedback", AppEngine.APP_DASHBOARD_FEEDBACK_ADD_ROUTE, "message-square"))
+                menuItems.add(MenuItem("My Feedbacks", AppEngine.APP_DASHBOARD_FEEDBACK_ROUTE, "mail"))
+                menuItems.add(
+                    MenuItem(
+                        "",
+                        AppEngine.APP_DASHBOARD_FEEDBACK_VIEW_ROUTE(":id"),
+                        "",
+                        accessCheckOnly = true
+                    ),
+                )
             }
         }
 

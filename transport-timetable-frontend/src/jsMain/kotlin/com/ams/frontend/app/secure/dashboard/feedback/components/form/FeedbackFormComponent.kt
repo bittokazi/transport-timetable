@@ -2,9 +2,9 @@ package com.ams.frontend.app.secure.dashboard.feedback.components.form
 
 import com.bittokazi.kvision.spa.framework.base.components.form.FormButton
 import com.bittokazi.kvision.spa.framework.base.components.form.FormControl
-import com.bittokazi.kvision.spa.framework.base.components.form.FormTextInput
+import com.bittokazi.kvision.spa.framework.base.components.form.FormTextAreaInput
 import com.bittokazi.kvision.spa.framework.base.components.form.buttonComponent
-import com.bittokazi.kvision.spa.framework.base.components.form.textInputComponent
+import com.bittokazi.kvision.spa.framework.base.components.form.textAreaInputComponent
 import io.kvision.core.Container
 import io.kvision.core.UNIT
 import io.kvision.core.getElementJQuery
@@ -49,7 +49,7 @@ fun Container.feedbackFormComponent(
     return form {
         div(className = "row mb-3") {
             div(className = "col-md-12") {
-                add(textInputComponent(feedbackForm.content, ""))
+                add(textAreaInputComponent(feedbackForm.content, ""))
             }
             div(className = "col-md-12 mt-3") {
                 add(buttonComponent(feedbackForm.submitButton, "Submit Feedback"))
@@ -84,9 +84,8 @@ fun Container.feedbackFormComponent(
 
 class FeedbackForm : FormControl<Unit, Unit> {
     val content =
-        FormTextInput(
-            label = "Feedback",
-            placeholder = "Tell us what you want to share",
+        FormTextAreaInput(
+            label = "Feedback (Tell us what you want to share)",
             defaultInvalidFeedback = "Feedback is required and must be at most 1000 characters long",
         ) {
             val trimmed = it?.trim().orEmpty()

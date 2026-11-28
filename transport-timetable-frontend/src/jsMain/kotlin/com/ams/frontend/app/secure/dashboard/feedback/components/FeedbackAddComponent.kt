@@ -4,7 +4,7 @@ import com.ams.frontend.app.secure.dashboard.feedback.FeedbackService
 import com.ams.frontend.app.secure.dashboard.feedback.components.form.FeedbackForm
 import com.ams.frontend.app.secure.dashboard.feedback.components.form.feedbackFormComponent
 import com.ams.frontend.base.AppEngine.APP_DASHBOARD_FEEDBACK_ROUTE
-import com.ams.frontend.base.AppEngine.APP_DASHBOARD_ROUTE
+import com.ams.frontend.base.models.Feedback
 import com.bittokazi.kvision.spa.framework.base.common.SpaAppEngine
 import com.bittokazi.kvision.spa.framework.base.utils.sweetAlert
 import io.kvision.html.div
@@ -23,7 +23,7 @@ class FeedbackAddComponent : SimplePanel() {
                 when (feedbackForm.isValid()) {
                     true -> {
                         FeedbackService.create(
-                            com.ams.frontend.base.models.Feedback(
+                            Feedback(
                                 content = feedbackForm.content.getValue().trim(),
                             ),
                         ).then {
@@ -36,7 +36,7 @@ class FeedbackAddComponent : SimplePanel() {
                                     ),
                                 ),
                             )
-                            SpaAppEngine.routing.navigate(APP_DASHBOARD_ROUTE)
+                            SpaAppEngine.routing.navigate(APP_DASHBOARD_FEEDBACK_ROUTE)
                         }.catch {
                             sweetAlert.fire(
                                 Json.encodeToDynamic(

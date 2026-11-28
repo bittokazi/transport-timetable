@@ -21,6 +21,7 @@ object RouteConfig {
     // Feedback API
     const val API_FEEDBACK = "$API/$V1/feedback"
     const val API_FEEDBACK_BY_ID = "$API_FEEDBACK/{id}"
+    const val API_FEEDBACK_COMMENTS = "$API_FEEDBACK_BY_ID/comments"
     const val API_FEEDBACK_RESOLVE = "$API_FEEDBACK_BY_ID/resolve"
 
     // Role API

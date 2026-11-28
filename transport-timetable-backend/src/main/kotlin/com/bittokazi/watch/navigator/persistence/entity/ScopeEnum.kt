@@ -17,6 +17,7 @@ enum class ScopeEnum {
     // Feedback
     FEEDBACK_CREATE,
     FEEDBACK_READ_ALL,
+    FEEDBACK_COMMENT,
     FEEDBACK_RESOLVE,
 
     // Campaign

@@ -4,6 +4,8 @@ import com.bittokazi.watch.navigator.app.feedback.services.FeedbackService
 import com.bittokazi.watch.navigator.app.feedback.services.FeedbackServiceError
 import com.bittokazi.watch.navigator.app.feedback.services.FeedbackServiceError.*
 import com.bittokazi.watch.navigator.config.RouteConfig.API_FEEDBACK
+import com.bittokazi.watch.navigator.config.RouteConfig.API_FEEDBACK_BY_ID
+import com.bittokazi.watch.navigator.config.RouteConfig.API_FEEDBACK_COMMENTS
 import com.bittokazi.watch.navigator.config.RouteConfig.API_FEEDBACK_RESOLVE
 import com.bittokazi.watch.navigator.persistence.entity.CallResult
 import com.bittokazi.watch.navigator.persistence.entity.PaginatedResponse
@@ -54,7 +56,7 @@ fun Application.feedbackRoute() {
                     call,
                 ) {
                     paginatedRequestFilter(call) { paginatedRequest ->
-                        val result = feedbackService.findAll(paginatedRequest)
+                        val result = feedbackService.findAll(call, paginatedRequest)
                         val response =
                             PaginatedResponse(
                                 data = result.data,
@@ -67,6 +69,46 @@ fun Application.feedbackRoute() {
                                 isPrevPage = result.isPrevPage,
                             )
                         call.respond(message = response)
+                    }
+                }
+            }
+
+            get(API_FEEDBACK_BY_ID) {
+                scopeCheck(
+                    listOf(ScopeEnum.FEEDBACK_READ_ALL),
+                    call,
+                ) {
+                    val id = call.parameters["id"]?.toLongOrNull() ?: -1L
+                    when (val result = feedbackService.findById(call, id)) {
+                        is CallResult.Success -> call.respond(message = result.outcome)
+                        is CallResult.Failure -> handleErrorResponse(call, result)
+                    }
+                }
+            }
+
+            get(API_FEEDBACK_COMMENTS) {
+                scopeCheck(
+                    listOf(ScopeEnum.FEEDBACK_COMMENT),
+                    call,
+                ) {
+                    val id = call.parameters["id"]?.toLongOrNull() ?: -1L
+                    when (val result = feedbackService.findComments(call, id)) {
+                        is CallResult.Success -> call.respond(message = result.outcome)
+                        is CallResult.Failure -> handleErrorResponse(call, result)
+                    }
+                }
+            }
+
+            post(API_FEEDBACK_COMMENTS) {
+                scopeCheck(
+                    listOf(ScopeEnum.FEEDBACK_COMMENT),
+                    call,
+                ) {
+                    val id = call.parameters["id"]?.toLongOrNull() ?: -1L
+                    val payload = call.receive<FeedbackCommentCreateRequest>()
+                    when (val result = feedbackService.createComment(call, id, payload.content)) {
+                        is CallResult.Success -> call.respond(HttpStatusCode.OK, result.outcome)
+                        is CallResult.Failure -> handleErrorResponse(call, result)
                     }
                 }
             }
@@ -97,6 +139,7 @@ private suspend fun handleErrorResponse(
 ) {
     when (result.errorCode) {
         NOT_FOUND -> call.respond(HttpStatusCode.NotFound, result)
+        FORBIDDEN -> call.respond(HttpStatusCode.Forbidden, result)
         UNPROCESSABLE_ENTITY -> call.respond(HttpStatusCode.UnprocessableEntity, result)
     }
 }
@@ -106,3 +149,7 @@ data class FeedbackCreateRequest(
     val content: String,
 )
 
+@Serializable
+data class FeedbackCommentCreateRequest(
+    val content: String,
+)

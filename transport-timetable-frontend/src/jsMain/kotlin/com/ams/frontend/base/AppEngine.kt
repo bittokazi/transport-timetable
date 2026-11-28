@@ -27,4 +27,7 @@ object AppEngine {
     // Feedback
     const val APP_DASHBOARD_FEEDBACK_ROUTE = "$APP_DASHBOARD_ROUTE/feedback"
     const val APP_DASHBOARD_FEEDBACK_ADD_ROUTE = "$APP_DASHBOARD_FEEDBACK_ROUTE/add"
+    val APP_DASHBOARD_FEEDBACK_VIEW_ROUTE: (identifier: String) -> String = {
+        "$APP_DASHBOARD_FEEDBACK_ROUTE/$it/view"
+    }
 }

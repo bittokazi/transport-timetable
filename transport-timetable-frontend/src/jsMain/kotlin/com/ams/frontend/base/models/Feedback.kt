@@ -13,6 +13,14 @@ data class Feedback(
 )
 
 @Serializable
+data class FeedbackComment(
+    val id: Long? = null,
+    val user: User = User(),
+    val content: String = "",
+    val createdAt: String? = null,
+)
+
+@Serializable
 data class FeedbackCreateRequest(
     val content: String,
 )
@@ -21,4 +29,3 @@ enum class FeedbackStatus {
     CREATED,
     RESOLVED,
 }
-

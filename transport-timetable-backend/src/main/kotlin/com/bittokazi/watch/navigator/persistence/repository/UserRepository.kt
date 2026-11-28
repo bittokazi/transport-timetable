@@ -5,28 +5,20 @@ import com.bittokazi.watch.navigator.database.config.MultiTenantDatabaseConfigur
 import com.bittokazi.watch.navigator.persistence.entity.MonthlyCounts
 import com.bittokazi.watch.navigator.persistence.entity.PaginatedResponse
 import com.bittokazi.watch.navigator.persistence.entity.PaginationRequest
+import com.bittokazi.watch.navigator.persistence.entity.RoleEnum
 import com.bittokazi.watch.navigator.persistence.entity.Roles
 import com.bittokazi.watch.navigator.persistence.entity.User
 import com.bittokazi.watch.navigator.persistence.entity.UserData
 import com.bittokazi.watch.navigator.persistence.entity.UserRoles
 import com.bittokazi.watch.navigator.persistence.entity.Users
-import com.bittokazi.watch.navigator.persistence.entity.Users.hashedPassword
 import com.bittokazi.watch.navigator.utils.Utils
-import korlibs.time.minutes
 import org.jetbrains.exposed.v1.core.JoinType
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.like
 import org.jetbrains.exposed.v1.core.lowerCase
-import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.select
-import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.upsert
-import org.slf4j.Logger
-import org.slf4j.LoggerFactory
-import kotlin.text.toLong
-import kotlin.time.Clock
-import kotlin.time.ExperimentalTime
 
 class UserRepository(
     multiTenantDatabaseConfiguration: MultiTenantDatabaseConfiguration,
@@ -155,6 +147,25 @@ class UserRepository(
             User.findByIdAndUpdate(id) { user ->
                 user.hashedPassword = BCrypt.withDefaults().hashToString(12, password.toCharArray())
             }?.toData()
+        }
+    }
+
+    fun isSuperAdmin(userId: Long): Boolean {
+        return query {
+            User.findById(userId)?.let { user ->
+                user.roles.any { it.roleKey == RoleEnum.ROLE_SUPER_ADMIN.name }
+            } == true
+        }
+    }
+
+    fun findSuperAdminEmails(): List<String> {
+        return query {
+            User.all()
+                .filter { user ->
+                    user.roles.any { it.roleKey == RoleEnum.ROLE_SUPER_ADMIN.name }
+                }
+                .map { it.email }
+                .distinct()
         }
     }
 }

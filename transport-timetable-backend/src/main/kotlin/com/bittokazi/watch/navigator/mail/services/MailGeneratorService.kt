@@ -1,5 +1,7 @@
 package com.bittokazi.watch.navigator.mail.services
 
+import com.bittokazi.watch.navigator.persistence.entity.FeedbackCommentData
+import com.bittokazi.watch.navigator.persistence.entity.FeedbackData
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -43,6 +45,50 @@ class MailGeneratorService {
             </html>
             """.trimIndent()
     }
+
+    fun generateFeedbackCommentMail(
+        feedback: FeedbackData,
+        comment: FeedbackCommentData,
+    ): String {
+        val authorName =
+            "${comment.user.firstName} ${comment.user.lastName}"
+                .trim()
+                .ifEmpty { comment.user.email }
+        return """
+            <html>
+                <body>
+                    <p>A new comment was added to feedback #${feedback.id}.</p>
+                    <p><strong>Feedback:</strong> ${feedback.content.escapeHtml()}</p>
+                    <p><strong>Comment by ${authorName.escapeHtml()}:</strong></p>
+                    <p>${comment.content.escapeHtml()}</p>
+                    <p>Best regards,<br/>Zepp Transport Timetable App Team</p>
+                </body>
+            </html>
+            """.trimIndent()
+    }
+
+    fun generateFeedbackCreatedMail(
+        feedback: FeedbackData,
+        authorName: String,
+    ): String {
+        return """
+            <html>
+                <body>
+                    <p>A new feedback was submitted by ${authorName.escapeHtml()}.</p>
+                    <p><strong>Feedback #${feedback.id}:</strong></p>
+                    <p>${feedback.content.escapeHtml()}</p>
+                    <p>Best regards,<br/>Zepp Transport Timetable App Team</p>
+                </body>
+            </html>
+            """.trimIndent()
+    }
+
+    private fun String.escapeHtml(): String =
+        replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&#39;")
 }
 
 enum class ResetPasswordMailLabel {

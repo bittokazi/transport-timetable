@@ -16,6 +16,7 @@ object RoleScopeConfiguration {
                     ScopeEnum.USER_UPDATE,
                     ScopeEnum.ROLE_READ_ALL,
                     ScopeEnum.FEEDBACK_READ_ALL,
+                    ScopeEnum.FEEDBACK_COMMENT,
                     ScopeEnum.FEEDBACK_RESOLVE,
                 ),
             RoleEnum.ROLE_USER to
@@ -25,7 +26,9 @@ object RoleScopeConfiguration {
                     ScopeEnum.USER_TRANSPORT_SEARCH,
                     ScopeEnum.USER_TRANSPORT_PLAN,
                     ScopeEnum.USER_TRANSPORT_MAP,
+                    ScopeEnum.FEEDBACK_READ_ALL,
                     ScopeEnum.FEEDBACK_CREATE,
+                    ScopeEnum.FEEDBACK_COMMENT,
                 ),
         )
 }

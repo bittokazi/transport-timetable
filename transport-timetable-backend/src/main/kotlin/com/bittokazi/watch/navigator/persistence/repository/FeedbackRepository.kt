@@ -2,6 +2,9 @@ package com.bittokazi.watch.navigator.persistence.repository
 
 import com.bittokazi.watch.navigator.database.config.MultiTenantDatabaseConfiguration
 import com.bittokazi.watch.navigator.persistence.entity.Feedback
+import com.bittokazi.watch.navigator.persistence.entity.FeedbackComment
+import com.bittokazi.watch.navigator.persistence.entity.FeedbackCommentData
+import com.bittokazi.watch.navigator.persistence.entity.FeedbackComments
 import com.bittokazi.watch.navigator.persistence.entity.FeedbackData
 import com.bittokazi.watch.navigator.persistence.entity.FeedbackStatus
 import com.bittokazi.watch.navigator.persistence.entity.Feedbacks
@@ -63,6 +66,32 @@ class FeedbackRepository(
             ) {
                 it.orderBy(Feedbacks.createdAt to SortOrder.DESC)
             }
+        }
+    }
+
+    fun findComments(feedbackId: Long): List<FeedbackCommentData> {
+        return query {
+            FeedbackComment
+                .find { FeedbackComments.feedback eq feedbackId }
+                .orderBy(FeedbackComments.createdAt to SortOrder.ASC)
+                .map { it.toDto() }
+        }
+    }
+
+    fun createComment(
+        feedbackId: Long,
+        userId: Long,
+        content: String,
+    ): FeedbackCommentData? {
+        return query {
+            val feedback = Feedback.findById(feedbackId) ?: return@query null
+            val user = User.findById(userId) ?: return@query null
+            FeedbackComment.new {
+                this.feedback = feedback
+                this.user = user
+                this.content = content
+                createdAt = Clock.System.now()
+            }.toDto()
         }
     }
 
