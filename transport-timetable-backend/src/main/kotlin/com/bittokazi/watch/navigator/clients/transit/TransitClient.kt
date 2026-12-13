@@ -14,8 +14,10 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.parameter
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.appendPathSegments
 import io.ktor.http.encodeURLPath
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.plugins.di.annotations.Property
@@ -80,27 +82,21 @@ class TransitClient(
         arriveBy: String? = null,
     ): CallResult<MotisItineraryResponse, TransitClientErrorCode> {
         return try {
-            val encodedFrom = fromPlace.encodeURLPath()
-            val encodedTo = toPlace.encodeURLPath()
             val sanitizedTime = sanitizeTimeParam(time)
 
-            var url =
-                "${transitClientConfig.baseUrl}/plan" +
-                    "?fromPlace=$encodedFrom" +
-                    "&toPlace=$encodedTo" +
-                    "&numItineraries=$numItineraries"
-
-            if (!sanitizedTime.isNullOrEmpty()) {
-                url += "&time=${sanitizedTime.encodeURLPath()}"
-            }
-
-            if (!arriveBy.isNullOrEmpty()) {
-                url += "&arriveBy=$arriveBy"
-            }
-
-            log.info("MOTIS PLAN URL: $url")
-
-            val response = httpClient.get(url) {
+            val response = httpClient.get(transitClientConfig.baseUrl) {
+                url {
+                    appendPathSegments("plan")
+                    parameter("fromPlace", fromPlace)
+                    parameter("toPlace", toPlace)
+                    parameter("numItineraries", numItineraries)
+                    if (!sanitizedTime.isNullOrBlank()) {
+                        parameter("time", sanitizedTime)
+                    }
+                    if (!arriveBy.isNullOrBlank()) {
+                        parameter("arriveBy", arriveBy)
+                    }
+                }
                 header(HttpHeaders.UserAgent, "Transport Timetable, v1, bitto.kazi@gmail.com")
             }
 

@@ -18,6 +18,8 @@ import com.bittokazi.watch.navigator.persistence.entity.StopInfo
 import kotlinx.serialization.json.Json
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 import java.time.Instant
 
 interface TransportService {
@@ -38,6 +40,11 @@ class DefaultTransportService(
     val googleMapsClient: GoogleMapsStaticClient,
 ) : TransportService {
     val log: Logger = LoggerFactory.getLogger(javaClass)
+
+    private val placeJson = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
 
     init {
         log.info("[TransportService] -> init")
@@ -60,6 +67,8 @@ class DefaultTransportService(
         arriveBy: String?,
     ): CallResult<PlanResponse, TransportServiceError> {
         return try {
+            log.info("Planning from: $from to: $to at time: $time arriveBy: $arriveBy")
+
             val formattedFrom = resolvePlace(from)
             val formattedTo = resolvePlace(to)
 
@@ -91,25 +100,51 @@ class DefaultTransportService(
     }
 
     private fun resolvePlace(placeParam: String): String {
+        val trimmed = placeParam.trim()
+        if (trimmed.isEmpty()) return trimmed
+
+        val candidates = buildList {
+            add(trimmed)
+            decodeOnce(trimmed)?.let { once ->
+                if (once != trimmed) add(once)
+                decodeOnce(once)?.let { twice ->
+                    if (twice != once) add(twice)
+                }
+            }
+        }
+
+        for (candidate in candidates) {
+            val jsonCandidate = candidate.trim()
+            if (jsonCandidate.startsWith("{") && jsonCandidate.endsWith("}")) {
+                try {
+                    val parsed = placeJson.decodeFromString<PlaceRequest>(jsonCandidate)
+
+                    val id = parsed.id?.trim()
+                    if (!id.isNullOrEmpty()) {
+                        return id
+                    }
+
+                    if (parsed.lat != null && parsed.lon != null &&
+                        parsed.lat.isFinite() && parsed.lon.isFinite()
+                    ) {
+                        return "${parsed.lat},${parsed.lon}"
+                    }
+                } catch (e: Exception) {
+                    log.debug("Failed to parse place JSON '{}': {}", jsonCandidate, e.message)
+                }
+            }
+        }
+
+        // If it wasn't a valid PlaceRequest JSON object, return the best decoded/raw string
+        return candidates.last()
+    }
+
+    private fun decodeOnce(value: String): String? {
+        if (!value.contains('%')) return value
         return try {
-            val json = Json { ignoreUnknownKeys = true }
-            val parsed = json.decodeFromString<PlaceRequest>(placeParam)
-
-            // If the ID exists and isn't a blank empty string, use it
-            if (!parsed.id.isNullOrBlank()) {
-                return parsed.id
-            }
-
-            // Fallback: If ID is empty, format as "lat,lon" string
-            if (parsed.lat != null && parsed.lon != null) {
-                return "${parsed.lat},${parsed.lon}"
-            }
-
-            // Return raw param if properties aren't structured as expected
-            placeParam
-        } catch (e: Exception) {
-            // If it's already a raw string instead of a serialized object, use it directly
-            placeParam
+            URLDecoder.decode(value, StandardCharsets.UTF_8.name())
+        } catch (_: Exception) {
+            null
         }
     }
 
