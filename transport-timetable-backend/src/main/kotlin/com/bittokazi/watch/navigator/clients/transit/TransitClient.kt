@@ -24,6 +24,8 @@ import io.ktor.server.plugins.di.annotations.Property
 import kotlinx.serialization.json.Json
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
@@ -122,11 +124,22 @@ class TransitClient(
             return null
         }
 
+        val decoded = if (time.contains('%')) {
+            try {
+                URLDecoder.decode(time.trim(), StandardCharsets.UTF_8.name())
+            } catch (e: Exception) {
+                log.warn("Failed to URL-decode transit time parameter: {}. Reason: {}", time, e.message)
+                time.trim()
+            }
+        } else {
+            time.trim()
+        }
+
         return try {
-            Instant.parse(time)
-            time
+            Instant.parse(decoded)
+            decoded
         } catch (e: DateTimeParseException) {
-            log.warn("Ignoring invalid transit time parameter: {}. Reason: {}", time, e.message)
+            log.warn("Ignoring invalid transit time parameter: {} (raw: {}). Reason: {}", decoded, time, e.message)
             null
         }
     }
