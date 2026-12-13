@@ -98,6 +98,7 @@ class TransitClient(
                     }
                 }
                 header(HttpHeaders.UserAgent, "Transport Timetable, v1, bitto.kazi@gmail.com")
+                log.info("MOTIS PLAN URL: {}", url.buildString())
             }
 
             when (response.status) {
