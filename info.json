@@ -10,8 +10,8 @@
     "Save trips."
   ],
   "appVersion": {
-    "code": 6,
-    "name": "1.0.5",
-    "buildVersion": "app-v1.0.9"
+    "code": 7,
+    "name": "1.0.6",
+    "buildVersion": "app-v1.1.0"
   }
 }

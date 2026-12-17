@@ -1,10 +1,39 @@
 // page/index.js
-import {createWidget, widget, align, text_style, event, prop, setStatusBarVisible} from "@zos/ui";
+import {
+  createWidget,
+  deleteWidget,
+  widget,
+  align,
+  text_style,
+  event,
+  prop,
+  setStatusBarVisible,
+} from "@zos/ui";
 import { getDeviceInfo } from "@zos/device";
-import { replace } from "@zos/router";
+import { push, replace } from "@zos/router";
 import { BasePage } from "@zeppos/zml/base-page";
 import { log } from "@zos/utils";
-import {setWakeUpRelaunch} from "@zos/display";
+import { setWakeUpRelaunch } from "@zos/display";
+import { LocalStorage } from "@zos/storage";
+
+const AUTH_TIMEOUT_MS = 8000;
+const SAVED_TRIPS_KEY = "saved_trips";
+
+function getStorage() {
+  return new LocalStorage();
+}
+
+function hasSavedTrips() {
+  try {
+    const raw = getStorage().getItem(SAVED_TRIPS_KEY);
+    if (!raw) return false;
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    return Array.isArray(parsed) && parsed.length > 0;
+  } catch (e) {
+    log.error("Failed to check saved trips:", e);
+    return false;
+  }
+}
 
 Page(
     BasePage({
@@ -13,56 +42,96 @@ Page(
         isChecking: true,
         errorText: "",
         spinnerAnim: null,
+        authTimeout: null,
         spinnerAngle: 0,
-        activeWidgets: [], // Safely hold references
+        activeWidgets: [],
+        requestSeq: 0,
       },
 
       onInit() {
-        setWakeUpRelaunch({
-          relaunch: true,
-        });
+        setWakeUpRelaunch({ relaunch: true });
         log.info("Page onInit triggered.");
       },
 
-      // Completely safe layout wiper that forces a screen canvas redraw
+      clearTimers() {
+        if (this.state.spinnerAnim) {
+          clearInterval(this.state.spinnerAnim);
+          this.state.spinnerAnim = null;
+        }
+        if (this.state.authTimeout) {
+          clearTimeout(this.state.authTimeout);
+          this.state.authTimeout = null;
+        }
+      },
+
       clearUI() {
-        // 1. Delete old native widgets from memory
         this.state.activeWidgets.forEach((w) => {
           if (w) {
             try {
-              widget.deleteWidget(w);
+              deleteWidget(w);
             } catch (e) {
               log.error("Error destroying widget:", e);
             }
           }
         });
         this.state.activeWidgets = [];
-
-        // 2. FORCE FLASH THE SCREEN BACKGROUND
-        // Drawing a black full-screen rectangle instantly clears lingering ghost artifacts
-        const { width: deviceWidth, height: deviceHeight } = getDeviceInfo();
-
-        const bgCleaner = createWidget(widget.FILL_RECT, {
-          x: 0,
-          y: 0,
-          w: deviceWidth,
-          h: deviceHeight,
-          color: 0x000000,
-        });
-
-        // Instantly delete it—its draw pass has already overwritten the screen buffer
-        try {
-          widget.deleteWidget(bgCleaner);
-        } catch (e) {}
       },
 
-      verifyAuthentication() {
+      requestWithTimeout(payload, timeoutMs = AUTH_TIMEOUT_MS) {
+        return new Promise((resolve, reject) => {
+          let settled = false;
+
+          this.state.authTimeout = setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              reject(new Error("Authentication request timed out"));
+            }
+          }, timeoutMs);
+
+          this.request(payload)
+              .then((res) => {
+                if (!settled) {
+                  settled = true;
+                  clearTimeout(this.state.authTimeout);
+                  this.state.authTimeout = null;
+                  resolve(res);
+                }
+              })
+              .catch((err) => {
+                if (!settled) {
+                  settled = true;
+                  clearTimeout(this.state.authTimeout);
+                  this.state.authTimeout = null;
+                  reject(err);
+                }
+              });
+        });
+      },
+
+      startAuthCheck() {
+        this.clearTimers();
+        this.state.isChecking = true;
+        this.state.errorText = "";
+        this.state.requestSeq += 1;
+        const currentSeq = this.state.requestSeq;
+
+        this.clearUI();
+        this.renderLoadingUI();
+
+        setTimeout(() => {
+          if (currentSeq !== this.state.requestSeq || !this.state.isChecking) {
+            return;
+          }
+          this.verifyAuthentication(currentSeq);
+        }, 100);
+      },
+
+      verifyAuthentication(seq) {
         log.info("Starting authentication token lookup...");
 
-        this.request({
-          method: "GET_TOKEN",
-        })
+        this.requestWithTimeout({ method: "GET_TOKEN" })
             .then((data) => {
+              if (seq !== this.state.requestSeq) return;
               log.info("Received response from app side:", data);
 
               if (
@@ -80,54 +149,45 @@ Page(
                   app.globalData = app.globalData || {};
                   app.globalData["accessToken"] = data.token;
 
-                  // Tear down completely before executing page route changes
-                  this.clearSpinner();
+                  this.clearTimers();
                   this.clearUI();
-
                   replace({ url: "page/main" });
                   return;
                 }
               }
 
-              // Force failure rendering safely
               this.showAuthError(
                   "Session expired.\nPlease open Zepp App\non your phone to login.",
               );
             })
             .catch((err) => {
-              console.error("Auth routing failure callback:", err);
+              if (seq !== this.state.requestSeq) return;
+              log.error("Auth routing failure callback:", err);
               this.showAuthError("Connection error.\nEnsure watch is connected.");
             });
       },
 
       showAuthError(message) {
+        this.clearTimers();
         this.state.isChecking = false;
         this.state.errorText = message;
-        this.clearSpinner();
 
-        // Clear the loading screen widgets completely and redraw
         this.clearUI();
         this.renderErrorUI();
       },
 
-      clearSpinner() {
-        if (this.state.spinnerAnim) {
-          clearInterval(this.state.spinnerAnim);
-          this.state.spinnerAnim = null;
-        }
+      openSavedTripsOffline() {
+        this.state.requestSeq += 1;
+        this.state.isChecking = false;
+        this.clearTimers();
+        this.clearUI();
+        push({ url: "page/saved_trips" });
       },
 
       build() {
         setStatusBarVisible(false);
         log.info("Build lifecycle method invoked.");
-
-        // Draw the loading state UI instantly
-        this.renderLoadingUI();
-
-        // Defer side service query to protect layout phase
-        setTimeout(() => {
-          this.verifyAuthentication();
-        }, 100);
+        this.startAuthCheck();
       },
 
       renderLoadingUI() {
@@ -135,7 +195,6 @@ Page(
         const centerX = Math.round(deviceWidth / 2);
         const centerY = Math.round(deviceHeight / 2);
 
-        // Text Hint
         const loadingText = createWidget(widget.TEXT, {
           x: Math.round(deviceWidth * 0.08),
           y: centerY + Math.round(deviceHeight * 0.1),
@@ -149,7 +208,6 @@ Page(
         });
         this.state.activeWidgets.push(loadingText);
 
-        // Nice Canvas Arc Spinner Widget
         const spinner = createWidget(widget.ARC, {
           x: centerX - 30,
           y: centerY - Math.round(deviceHeight * 0.1),
@@ -162,31 +220,29 @@ Page(
         });
         this.state.activeWidgets.push(spinner);
 
-        // Rotate the loading element smoothly
-        this.clearSpinner();
         this.state.spinnerAnim = setInterval(() => {
           this.state.spinnerAngle = (this.state.spinnerAngle + 15) % 360;
-
           spinner.setProperty(prop.MORE, {
             start_angle: this.state.spinnerAngle,
-            end_angle: (this.state.spinnerAngle + 90) % 360,
+            end_angle: this.state.spinnerAngle + 90,
           });
         }, 40);
       },
 
       renderErrorUI() {
         const { width: deviceWidth, height: deviceHeight } = getDeviceInfo();
-        const centerX = Math.round(deviceWidth / 2);
         const centerY = Math.round(deviceHeight / 2);
+        const showOfflineTrips = hasSavedTrips();
 
-        // Error Message Display
         const errorDisplay = createWidget(widget.TEXT, {
-          x: Math.round(deviceWidth * 0.06),
-          y: centerY - Math.round(deviceHeight * 0.2),
-          w: deviceWidth - Math.round(deviceWidth * 0.12),
-          h: Math.round(deviceHeight * 0.25),
+          x: Math.round(deviceWidth * 0.08),
+          y: showOfflineTrips
+              ? centerY - Math.round(deviceHeight * 0.27)
+              : centerY - Math.round(deviceHeight * 0.2),
+          w: deviceWidth - Math.round(deviceWidth * 0.16),
+          h: Math.round(deviceHeight * 0.23),
           color: 0xff4d4f,
-          text_size: 20,
+          text_size: 19,
           align_h: align.CENTER_H,
           align_v: align.CENTER_V,
           text_style: text_style.WRAP,
@@ -194,38 +250,55 @@ Page(
         });
         this.state.activeWidgets.push(errorDisplay);
 
-        // Interactive Retry button
-        const btnW = Math.min(240, Math.round(deviceWidth * 0.7));
+        const btnW = Math.min(260, Math.round(deviceWidth * 0.74));
+        const btnH = 52;
+        const retryY = showOfflineTrips
+            ? centerY + Math.round(deviceHeight * 0.01)
+            : centerY + Math.round(deviceHeight * 0.1);
+
         const retryBtn = createWidget(widget.BUTTON, {
           x: Math.round((deviceWidth - btnW) / 2),
-          y: centerY + Math.round(deviceHeight * 0.1),
+          y: retryY,
           w: btnW,
-          h: 54,
-          radius: 27,
-          normal_color: 0x1a1a1a,
-          press_color: 0x2d2d2d,
+          h: btnH,
+          radius: Math.round(btnH / 2),
+          normal_color: 0x1565c0,
+          press_color: 0x1e88e5,
           text: "Retry Link",
-          text_size: 20,
+          text_size: 19,
           color: 0xffffff,
         });
         this.state.activeWidgets.push(retryBtn);
 
         retryBtn.addEventListener(event.CLICK_DOWN, () => {
-          this.clearSpinner();
-
-          // Clean layout slate and rebuild pristine elements
-          this.state.isChecking = true;
-          this.clearUI();
-          this.renderLoadingUI();
-
-          setTimeout(() => {
-            this.verifyAuthentication();
-          }, 120);
+          this.startAuthCheck();
         });
+
+        if (showOfflineTrips) {
+          const offlineBtn = createWidget(widget.BUTTON, {
+            x: Math.round((deviceWidth - btnW) / 2),
+            y: retryY + btnH + 12,
+            w: btnW,
+            h: btnH,
+            radius: Math.round(btnH / 2),
+            normal_color: 0x1b5e20,
+            press_color: 0x2e7d32,
+            text: "Show Saved Trips (Offline)",
+            text_size: 16,
+            color: 0xffffff,
+          });
+          this.state.activeWidgets.push(offlineBtn);
+
+          offlineBtn.addEventListener(event.CLICK_DOWN, () => {
+            this.openSavedTripsOffline();
+          });
+        }
       },
 
       onDestroy() {
-        this.clearSpinner();
+        this.state.requestSeq += 1;
+        this.state.isChecking = false;
+        this.clearTimers();
         this.clearUI();
       },
     }),
