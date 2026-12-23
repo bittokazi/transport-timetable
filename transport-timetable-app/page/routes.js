@@ -8,7 +8,7 @@ import { log } from "@zos/utils";
 import { setWakeUpRelaunch } from "@zos/display";
 import { iconMap } from "./lib/image_map";
 import appConfig from "./../common/config";
-import { APP_VERSION, BUILD_VERSION } from "./../common/version";
+import { APP_VERSION } from "./../common/version";
 
 // Pure text representations for testing fallback
 const textIconMap = {
@@ -16,6 +16,8 @@ const textIconMap = {
   bus: "BUS",
   rail: "S",
   subway: "U",
+  tram: "T",
+  ferry: "F",
   arrow: ">",
   default: "?",
 };
@@ -47,19 +49,22 @@ Page(
       build() {
         setStatusBarVisible(false);
         const { width: SCREEN_W, height: SCREEN_H } = getDeviceInfo();
-        let currentY = Math.round(SCREEN_H * 0.1);
+        const rW = (ratio) => Math.round(SCREEN_W * ratio);
+        const rH = (ratio) => Math.round(SCREEN_H * ratio);
 
-        const margin = Math.round(SCREEN_W * 0.06);
+        const margin = rW(0.06);
         const usableW = SCREEN_W - margin * 2;
+        let currentY = rH(0.1);
 
         // Current Time Display
+        const clockH = rH(0.062);
         const timeWidget = hmUI.createWidget(widget.TEXT, {
           x: margin,
-          y: Math.round(SCREEN_H * 0.02),
+          y: rH(0.02),
           w: usableW,
-          h: 30,
+          h: clockH,
           text: "--:--",
-          text_size: 26,
+          text_size: rW(0.054),
           color: 0xffffff,
           align_h: align.CENTER_H,
         });
@@ -80,10 +85,19 @@ Page(
         const app = getApp();
         if (!app.globalData) app.globalData = {};
 
-        // Helper to calculate total duration in minutes
-        function calculateDuration(start, end) {
-          const diff = new Date(end).getTime() - new Date(start).getTime();
-          return Math.round(diff / 60000);
+        // Helper to calculate total duration in minutes (with durationSeconds fallback)
+        function calculateDuration(itinerary) {
+          const { start, end, durationSeconds } = itinerary || {};
+          if (start && end) {
+            const diff = new Date(end).getTime() - new Date(start).getTime();
+            if (!isNaN(diff)) {
+              return Math.round(diff / 60000);
+            }
+          }
+          if (typeof durationSeconds === "number" && !isNaN(durationSeconds)) {
+            return Math.round(durationSeconds / 60);
+          }
+          return 0;
         }
 
         // Helper to convert ISO timestamp (UTC or offset) into the watch's local HH:MM
@@ -103,16 +117,15 @@ Page(
           if (diffMins > 0) {
             if (diffMins < 60) {
               return `In ${diffMins} min`;
-            } else {
-              const hours = Math.floor(diffMins / 60);
-              const mins = diffMins % 60;
-              return mins > 0 ? `In ${hours}h ${mins}m` : `In ${hours}h`;
             }
-          } else if (diffMins === 0) {
-            return "Now";
-          } else {
-            return "Passed";
+            const hours = Math.floor(diffMins / 60);
+            const mins = diffMins % 60;
+            return mins > 0 ? `In ${hours}h ${mins}m` : `In ${hours}h`;
           }
+          if (diffMins === 0) {
+            return "Now";
+          }
+          return "Passed";
         }
 
         // Helper to calculate "In X min" from now until trip start globally across timezones
@@ -127,19 +140,36 @@ Page(
           return formatRelativeOutput(diffMins);
         }
 
+        function getFirstTransitLeg(legs) {
+          if (!Array.isArray(legs)) return null;
+          return (
+              legs.find((leg) => {
+                const mode = String(leg?.mode || "").toUpperCase();
+                return mode !== "WALK" && mode !== "FOOT" && mode !== "BICYCLE";
+              }) || null
+          );
+        }
+
+        function getTransferLabel(transfers) {
+          if (typeof transfers !== "number" || isNaN(transfers)) return "";
+          if (transfers <= 0) return "Direct";
+          return transfers === 1 ? "1 tr" : `${transfers} tr`;
+        }
+
         // Main Header Title
+        const headerH = rH(0.083);
         hmUI.createWidget(widget.TEXT, {
           x: margin,
           y: currentY,
           w: usableW,
-          h: 40,
+          h: headerH,
           text: "Available Routes",
-          text_size: 26,
+          text_size: rW(0.054),
           color: 0xffffff,
           align_h: align.CENTER_H,
         });
 
-        currentY += 55;
+        currentY += headerH + rH(0.03);
 
         // ----------------------------------------------------
         // Convert Local Date & Time into true UTC ISO 8601 format
@@ -158,21 +188,26 @@ Page(
         // Format Location Payloads for Backend Parsing
         // ----------------------------------------------------
         const getId = (id) => {
+          if (!id || typeof id !== "string") return "";
           if (id.includes("way") || id.includes("node")) {
             return "";
-          } else return id;
+          }
+          return id;
         };
 
+        const fromObj = this.state.from || {};
+        const toObj = this.state.to || {};
+
         const fromPayload = JSON.stringify({
-          id: getId(this.state.from.id || ""),
-          lat: this.state.from.lat,
-          lon: this.state.from.lon,
+          id: getId(fromObj.id),
+          lat: fromObj.lat,
+          lon: fromObj.lon,
         });
 
         const toPayload = JSON.stringify({
-          id: getId(this.state.to.id || ""),
-          lat: this.state.to.lat,
-          lon: this.state.to.lon,
+          id: getId(toObj.id),
+          lat: toObj.lat,
+          lon: toObj.lon,
         });
 
         const queryStr = `from=${encodeURIComponent(fromPayload)}&to=${encodeURIComponent(toPayload)}&time=${formattedMotisTime}&arriveBy=false&version=${APP_VERSION}`;
@@ -184,10 +219,10 @@ Page(
         const showLoading = () => {
           if (loadingArc || loadingText) return;
 
-          const spinnerSize = 54;
+          const spinnerSize = rW(0.1125);
           const spinnerX = Math.round((SCREEN_W - spinnerSize) / 2);
-          const spinnerY = currentY + 45;
-          const lineWidth = 6;
+          const spinnerY = currentY + rH(0.09);
+          const lineWidth = Math.max(3, rW(0.0125));
           const sweep = 270;
           let angle = 0;
 
@@ -204,11 +239,11 @@ Page(
 
           loadingText = hmUI.createWidget(widget.TEXT, {
             x: margin,
-            y: spinnerY + spinnerSize + 14,
+            y: spinnerY + spinnerSize + rH(0.03),
             w: usableW,
-            h: 32,
+            h: rH(0.067),
             text: "Loading...",
-            text_size: 20,
+            text_size: rW(0.042),
             color: 0xaaaaaa,
             align_h: align.CENTER_H,
           });
@@ -249,26 +284,38 @@ Page(
         const renderUI = (data) => {
           hideLoading();
 
-          if (
-              !data?.data?.plan?.itineraries ||
-              data.data.plan.itineraries.length === 0
-          ) {
+          const itineraries = data?.data?.plan?.itineraries;
+          if (!Array.isArray(itineraries) || itineraries.length === 0) {
+            const emptyH = rH(0.21);
             hmUI.createWidget(widget.TEXT, {
               x: margin,
-              y: currentY + 40,
+              y: currentY + rH(0.08),
               w: usableW,
-              h: 100,
+              h: emptyH,
               text: data?.message ? data.message : "No routes found",
-              text_size: 24,
+              text_size: rW(0.05),
               color: 0xaaaaaa,
               align_h: align.CENTER_H,
             });
-            currentY += 100;
+            currentY += emptyH + rH(0.04);
           } else {
-            data.data.plan.itineraries.forEach((itinerary) => {
+            itineraries.forEach((itinerary) => {
               const CARD_W = usableW;
-              const CARD_H = 145;
+              const CARD_H = rH(0.302);
               const CARD_X = margin;
+              const padX = Math.round(CARD_W * 0.048);
+              const padY = Math.round(CARD_H * 0.103);
+              const innerW = CARD_W - padX * 2;
+              const rowH = Math.round(CARD_H * 0.207);
+
+              const legs = Array.isArray(itinerary.legs) ? itinerary.legs : [];
+              const hasCancelled = legs.some((leg) => Boolean(leg?.cancelled));
+              const hasLive = legs.some((leg) => leg?.realTime === true);
+              const firstTransitLeg = getFirstTransitLeg(legs);
+              const platformTrack =
+                  firstTransitLeg?.from?.track ||
+                  firstTransitLeg?.from?.scheduledTrack ||
+                  "";
 
               // 1. Base Card Layout Background Shape
               hmUI.createWidget(widget.BUTTON, {
@@ -276,63 +323,72 @@ Page(
                 y: currentY,
                 w: CARD_W,
                 h: CARD_H,
-                radius: 20,
+                radius: Math.round(CARD_H * 0.14),
                 normal_color: 0x262626,
                 press_color: 0x333333,
               });
 
-              // 2. Render Local Departure & Arrival Times
+              // 2. Render Local Departure & Arrival Times (Top-Left)
               const timeString = `${formatTime(itinerary.start)} - ${formatTime(itinerary.end)}`;
+              const durationW = Math.round(innerW * 0.34);
+              const timeW = innerW - durationW - Math.round(innerW * 0.03);
               hmUI.createWidget(widget.TEXT, {
-                x: CARD_X + 20,
-                y: currentY + 15,
-                w: Math.round(CARD_W * 0.55),
-                h: 30,
+                x: CARD_X + padX,
+                y: currentY + padY,
+                w: timeW,
+                h: rowH,
                 text: timeString,
-                text_size: 20,
+                text_size: rW(0.042),
                 color: 0xffffff,
                 align_v: align.CENTER_V,
               });
 
-              // 3. Render Calculated Total Duration
-              const durationMinutes = calculateDuration(
-                  itinerary.start,
-                  itinerary.end
-              );
+              // 3. Render Calculated Total Duration + Status (Top-Right)
+              const durationMinutes = calculateDuration(itinerary);
+              const statusPrefix = hasCancelled ? "CXL " : "";
+              const durationLabel = `${statusPrefix}${durationMinutes} min`;
+              const durationColor = hasCancelled
+                  ? 0xff5252
+                  : hasLive
+                      ? 0x00ff88
+                      : 0x69f0ae;
+
               hmUI.createWidget(widget.TEXT, {
-                x: CARD_X + CARD_W - 130,
-                y: currentY + 15,
-                w: 110,
-                h: 30,
-                text: `${durationMinutes} min`,
-                text_size: 18,
-                color: 0x00ff88,
+                x: CARD_X + CARD_W - padX - durationW,
+                y: currentY + padY,
+                w: durationW,
+                h: rowH,
+                text: durationLabel,
+                text_size: rW(0.038),
+                color: durationColor,
                 align_h: align.RIGHT,
                 align_v: align.CENTER_V,
               });
 
-              // 4. Horizontal Leg Timeline
-              let startIconX = CARD_X + 20;
-              const MAX_X = CARD_X + CARD_W - 20;
+              // 4. Horizontal Leg Timeline (Middle Row)
+              let startIconX = CARD_X + padX;
+              const MAX_X = CARD_X + CARD_W - padX;
 
-              const ICON_SIZE = 30;
-              const TEXT_W = 50;
-              const STEP_TOTAL_W = ICON_SIZE + 4 + TEXT_W;
-              const ARROW_W = 14;
-              const TIMELINE_Y = currentY + 55;
+              const ICON_SIZE = Math.round(CARD_W * 0.07);
+              const TEXT_W = Math.round(CARD_W * 0.125);
+              const GAP_X = Math.round(CARD_W * 0.012);
+              const STEP_TOTAL_W = ICON_SIZE + GAP_X + TEXT_W;
+              const ARROW_W = Math.round(CARD_W * 0.032);
+              const ellipsisW = Math.round(CARD_W * 0.07);
+              const TIMELINE_Y = currentY + Math.round(CARD_H * 0.38);
 
-              for (let i = 0; i < itinerary.legs.length; i++) {
-                const leg = itinerary.legs[i];
-                const modeLower = leg.mode.toLowerCase();
+              for (let i = 0; i < legs.length; i++) {
+                const leg = legs[i];
+                const modeLower = String(leg?.mode || "walk").toLowerCase();
 
                 if (startIconX + STEP_TOTAL_W > MAX_X) {
                   hmUI.createWidget(widget.TEXT, {
                     x: startIconX,
                     y: TIMELINE_Y,
-                    w: 30,
+                    w: ellipsisW,
                     h: ICON_SIZE,
                     text: "...",
-                    text_size: 20,
+                    text_size: rW(0.042),
                     color: 0x888888,
                     align_v: align.CENTER_V,
                   });
@@ -350,16 +406,16 @@ Page(
                 });
 
                 const lineIdentifier =
-                    leg.route?.shortName ||
+                    leg?.route?.shortName ||
                     textIconMap[modeLower] ||
                     textIconMap.default;
                 hmUI.createWidget(widget.TEXT, {
-                  x: startIconX + ICON_SIZE + 4,
+                  x: startIconX + ICON_SIZE + GAP_X,
                   y: TIMELINE_Y,
                   w: TEXT_W,
                   h: ICON_SIZE,
                   text: lineIdentifier,
-                  text_size: 18,
+                  text_size: rW(0.038),
                   color: modeLower === "walk" ? 0xbbbbbb : 0xffffff,
                   align_h: align.LEFT,
                   align_v: align.CENTER_V,
@@ -367,47 +423,72 @@ Page(
 
                 startIconX += STEP_TOTAL_W;
 
-                if (i < itinerary.legs.length - 1) {
-                  if (startIconX + ARROW_W + 8 > MAX_X) {
+                if (i < legs.length - 1) {
+                  if (startIconX + ARROW_W + GAP_X * 2 > MAX_X) {
                     hmUI.createWidget(widget.TEXT, {
                       x: startIconX,
                       y: TIMELINE_Y,
-                      w: 30,
+                      w: ellipsisW,
                       h: ICON_SIZE,
                       text: "...",
-                      text_size: 20,
+                      text_size: rW(0.042),
                       color: 0x888888,
                       align_v: align.CENTER_V,
                     });
                     break;
                   }
 
+                  const arrowSize = Math.round(ICON_SIZE * 0.34);
                   hmUI.createWidget(widget.IMG, {
                     x: startIconX,
-                    y: TIMELINE_Y + (ICON_SIZE / 2 - 5),
-                    w: 10,
-                    h: 10,
+                    y: TIMELINE_Y + Math.round((ICON_SIZE - arrowSize) / 2),
+                    w: arrowSize,
+                    h: arrowSize,
                     src: assetMap.arrow,
                     auto_scale: true,
                   });
 
-                  startIconX += ARROW_W + 4;
+                  startIconX += ARROW_W + GAP_X;
                 }
               }
 
-              // 5. Dynamic relative countdown info (Bottom-Left)
+              // 5. Bottom Row: Countdown (Left) + Transfers & Track (Right)
+              const bottomY = currentY + CARD_H - padY - rowH;
               const relativeTimeStr = getRelativeStartTime(itinerary.start);
+              const transferLabel = getTransferLabel(itinerary.transfers);
+              const metaParts = [];
+              if (transferLabel) metaParts.push(transferLabel);
+              if (platformTrack) metaParts.push(String(platformTrack));
+              const metaLabel = metaParts.join(" · ");
+
+              const metaW = metaLabel ? Math.round(innerW * 0.42) : 0;
+              const relW = innerW - metaW - (metaW > 0 ? GAP_X : 0);
+
               hmUI.createWidget(widget.TEXT, {
-                x: CARD_X + 20,
-                y: currentY + CARD_H - 35,
-                w: 200,
-                h: 25,
+                x: CARD_X + padX,
+                y: bottomY,
+                w: relW,
+                h: rowH,
                 text: relativeTimeStr,
-                text_size: 16,
+                text_size: rW(0.034),
                 color: 0xffaa00,
                 align_h: align.LEFT,
                 align_v: align.CENTER_V,
               });
+
+              if (metaLabel) {
+                hmUI.createWidget(widget.TEXT, {
+                  x: CARD_X + CARD_W - padX - metaW,
+                  y: bottomY,
+                  w: metaW,
+                  h: rowH,
+                  text: metaLabel,
+                  text_size: rW(0.034),
+                  color: 0xbbbbbb,
+                  align_h: align.RIGHT,
+                  align_v: align.CENTER_V,
+                });
+              }
 
               // Transparent full-card touch hitbox over everything
               const cardHitbox = hmUI.createWidget(widget.TEXT, {
@@ -429,24 +510,25 @@ Page(
                 });
               });
 
-              currentY += CARD_H + 15;
+              currentY += CARD_H + rH(0.031);
             });
           }
 
-          currentY += 20;
+          currentY += rH(0.042);
 
           // Persistent Global Back Control Button
-          const btnW = Math.min(360, usableW);
+          const btnW = Math.min(rW(0.75), usableW);
           const btnX = Math.round((SCREEN_W - btnW) / 2);
+          const btnH = rH(0.125);
 
           hmUI.createWidget(widget.BUTTON, {
             x: btnX,
             y: currentY,
             w: btnW,
-            h: 60,
-            radius: 30,
+            h: btnH,
+            radius: Math.round(btnH / 2),
             text: "Back",
-            text_size: 22,
+            text_size: rW(0.046),
             normal_color: 0x222222,
             press_color: 0x333333,
             click_func: () => {
