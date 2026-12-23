@@ -14,6 +14,7 @@ import com.bittokazi.watch.navigator.persistence.entity.Plan
 import com.bittokazi.watch.navigator.persistence.entity.PlanData
 import com.bittokazi.watch.navigator.persistence.entity.PlanResponse
 import com.bittokazi.watch.navigator.persistence.entity.Route
+import com.bittokazi.watch.navigator.persistence.entity.StopCall
 import com.bittokazi.watch.navigator.persistence.entity.StopInfo
 import kotlinx.serialization.json.Json
 import org.slf4j.Logger
@@ -148,58 +149,95 @@ class DefaultTransportService(
         }
     }
 
-    private fun mapMotisResponseToOTP(response: MotisItineraryResponse): PlanResponse {
+    private fun mapMotisResponseToOTP(
+        response: MotisItineraryResponse,
+        includeIntermediateStops: Boolean = true,
+    ): PlanResponse {
         val itineraries =
             response.itineraries?.map { motisIt ->
                 Itinerary(
                     start = motisIt.startTime,
                     end = motisIt.endTime,
+                    durationSeconds = motisIt.duration,
                     transfers = motisIt.transfers,
                     legs =
                         (motisIt.legs ?: emptyList()).map { leg ->
-
-                            // Convert ISO strings safely to unix epoch milliseconds or seconds
                             val startEpoch =
-                                try {
-                                    leg.scheduledStartTime?.let { Instant.parse(it).toEpochMilli() }
-                                        ?: leg.startTime?.let { Instant.parse(it).toEpochMilli() }
-                                } catch (e: Exception) {
-                                    null
-                                }
+                                parseEpochMilli(leg.scheduledStartTime)
+                                    ?: parseEpochMilli(leg.startTime)
 
                             val endEpoch =
-                                try {
-                                    leg.scheduledEndTime?.let { Instant.parse(it).toEpochMilli() }
-                                        ?: leg.endTime?.let { Instant.parse(it).toEpochMilli() }
-                                } catch (e: Exception) {
+                                parseEpochMilli(leg.scheduledEndTime)
+                                    ?: parseEpochMilli(leg.endTime)
+
+                            val intermediateStops =
+                                if (includeIntermediateStops) {
+                                    leg.intermediateStops?.map { stop ->
+                                        StopCall(
+                                            name = stop.name,
+                                            stopId = stop.stopId,
+                                            arrival = stop.arrival,
+                                            scheduledArrival = stop.scheduledArrival,
+                                            departure = stop.departure,
+                                            scheduledDeparture = stop.scheduledDeparture,
+                                            track = stop.track,
+                                            scheduledTrack = stop.scheduledTrack,
+                                        )
+                                    }
+                                } else {
                                     null
                                 }
 
                             Leg(
                                 mode = leg.mode.uppercase(),
-                                start = LegTime(scheduledTime = startEpoch),
-                                end = LegTime(scheduledTime = endEpoch),
+                                start =
+                                    LegTime(
+                                        scheduledTime = startEpoch,
+                                        realTime = leg.startTime,
+                                        scheduled = leg.scheduledStartTime,
+                                    ),
+                                end =
+                                    LegTime(
+                                        scheduledTime = endEpoch,
+                                        realTime = leg.endTime,
+                                        scheduled = leg.scheduledEndTime,
+                                    ),
                                 from =
                                     LegPlace(
                                         name = leg.from?.name,
-                                        stop = leg.from?.stopId?.let { StopInfo(code = it) },
+                                        stop =
+                                            leg.from?.stopId?.let {
+                                                StopInfo(code = it, stopId = it)
+                                            },
                                         lat = leg.from?.lat,
                                         lon = leg.from?.lon,
+                                        track = leg.from?.track,
+                                        scheduledTrack = leg.from?.scheduledTrack,
                                     ),
                                 to =
                                     LegPlace(
                                         name = leg.to?.name,
-                                        stop = leg.to?.stopId?.let { StopInfo(code = it) },
+                                        stop =
+                                            leg.to?.stopId?.let {
+                                                StopInfo(code = it, stopId = it)
+                                            },
                                         lat = leg.to?.lat,
                                         lon = leg.to?.lon,
+                                        track = leg.to?.track,
+                                        scheduledTrack = leg.to?.scheduledTrack,
                                     ),
                                 headsign = leg.headsign,
                                 route =
                                     Route(
                                         shortName = leg.routeShortName,
                                         longName = leg.routeLongName ?: "",
+                                        agencyName = leg.agencyName,
                                     ),
                                 distance = leg.distance,
+                                realTime = leg.realTime,
+                                cancelled = leg.cancelled,
+                                tripId = leg.tripId,
+                                intermediateStops = intermediateStops,
                             )
                         },
                 )
@@ -211,6 +249,15 @@ class DefaultTransportService(
                     plan = Plan(itineraries = itineraries),
                 ),
         )
+    }
+
+    private fun parseEpochMilli(isoString: String?): Long? {
+        if (isoString.isNullOrBlank()) return null
+        return try {
+            Instant.parse(isoString).toEpochMilli()
+        } catch (_: Exception) {
+            null
+        }
     }
 }
 
