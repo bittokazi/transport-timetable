@@ -5,6 +5,7 @@ import { log } from "@zos/utils";
 import { getDeviceInfo } from "@zos/device";
 import { BasePage } from "@zeppos/zml/base-page";
 import { back, push, replace } from "@zos/router";
+import { setWakeUpRelaunch } from "@zos/display";
 import { LocalStorage } from "@zos/storage";
 import { showToast } from "@zos/interaction";
 
@@ -19,7 +20,7 @@ function parseDateSafe(isoString) {
     try {
         const d = new Date(isoString);
         return Number.isNaN(d.getTime()) ? null : d;
-    } catch (e) {
+    } catch (_e) {
         return null;
     }
 }
@@ -64,21 +65,33 @@ Page(
         state: {
             savedTrips: [],
             isDeleting: false,
+            deleteTimer: null,
+            layoutMetrics: null,
         },
 
         onInit() {
+            try {
+                setWakeUpRelaunch({ relaunch: true });
+            } catch (e) {
+                log.error("Failed to set wake up relaunch", e);
+            }
             this.state.savedTrips = this.loadSavedTrips();
             this.state.isDeleting = false;
+        },
+
+        onDestroy() {
+            if (this.state.deleteTimer) {
+                clearTimeout(this.state.deleteTimer);
+                this.state.deleteTimer = null;
+            }
         },
 
         loadSavedTrips() {
             try {
                 const raw = getStorage().getItem(SAVED_TRIPS_KEY);
                 if (!raw) return [];
-
                 const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
                 if (!Array.isArray(parsed)) return [];
-
                 return parsed.sort((a, b) => {
                     const timeA = a?.savedAt ? new Date(a.savedAt).getTime() : 0;
                     const timeB = b?.savedAt ? new Date(b.savedAt).getTime() : 0;
@@ -126,27 +139,42 @@ Page(
         build() {
             setStatusBarVisible(false);
             const refSelf = this;
-            const { width: SCREEN_W, height: SCREEN_H } = getDeviceInfo();
+
+            const deviceInfo = getDeviceInfo() || {};
+            const SCREEN_W = deviceInfo.width || 480;
+            const SCREEN_H = deviceInfo.height || SCREEN_W;
+            const minDim = Math.min(SCREEN_W, SCREEN_H);
+            const isRound =
+                Math.abs(SCREEN_W - SCREEN_H) <= Math.round(minDim * 0.08);
+
+            const rW = (ratio) => Math.round(SCREEN_W * ratio);
+            const rH = (ratio) => Math.round(SCREEN_H * ratio);
+            const rMin = (ratio) => Math.round(minDim * ratio);
 
             const trips = this.loadSavedTrips();
             this.state.savedTrips = trips;
             this.state.isDeleting = false;
 
-            const marginX = Math.round(SCREEN_W * 0.08);
+            const marginX = Math.round(minDim * (isRound ? 0.08 : 0.055));
             const usableW = SCREEN_W - marginX * 2;
-            const headerTopY = Math.round(SCREEN_H * 0.08);
-            const headerTitleH = Math.round(SCREEN_H * 0.085);
-            const subtitleGap = Math.round(SCREEN_H * 0.01);
-            const subtitleH = Math.round(SCREEN_H * 0.055);
-            const listStartY =
-                headerTopY +
-                headerTitleH +
-                subtitleGap +
-                subtitleH +
-                Math.round(SCREEN_H * 0.03);
+            this.state.layoutMetrics = {
+                SCREEN_W,
+                SCREEN_H,
+                isRound,
+                rW,
+                rH,
+                width: Math.min(rW(0.82), usableW),
+            };
 
-            const titleSize = Math.max(18, Math.round(SCREEN_W * 0.056));
-            const subtitleSize = Math.max(13, Math.round(SCREEN_W * 0.036));
+            const headerTopY = rH(0.08);
+            const headerTitleH = rH(0.085);
+            const subtitleGap = rH(0.01);
+            const subtitleH = rH(0.055);
+            const listStartY =
+                headerTopY + headerTitleH + subtitleGap + subtitleH + rH(0.03);
+
+            const titleSize = Math.max(18, rMin(0.056));
+            const subtitleSize = Math.max(13, rMin(0.036));
 
             hmUI.createWidget(widget.TEXT, {
                 x: marginX,
@@ -165,10 +193,7 @@ Page(
                 y: headerTopY + headerTitleH + subtitleGap,
                 w: usableW,
                 h: subtitleH,
-                text:
-                    trips.length === 1
-                        ? "1 saved route"
-                        : `${trips.length} saved routes`,
+                text: trips.length === 1 ? "1 saved route" : `${trips.length} saved routes`,
                 text_size: subtitleSize,
                 color: 0x00e676,
                 align_h: align.CENTER_H,
@@ -177,24 +202,24 @@ Page(
 
             let currentY = listStartY;
 
-            const cardGap = Math.round(SCREEN_H * 0.025);
-            const cardH = Math.round(SCREEN_H * 0.26);
+            const cardGap = rH(0.025);
+            const cardH = Math.max(76, rH(0.26));
             const cardRadius = Math.round(cardH * 0.16);
             const innerPadX = Math.round(usableW * 0.045);
             const innerPadY = Math.round(cardH * 0.09);
 
-            const delBtnW = Math.round(usableW * 0.18);
-            const delBtnGap = Math.round(usableW * 0.025);
-            const infoAreaW = usableW - delBtnW - delBtnGap;
+            const delBtnW = Math.max(46, Math.round(usableW * 0.18));
+            const delBtnGap = Math.max(6, Math.round(usableW * 0.025));
+            const infoAreaW = Math.max(80, usableW - delBtnW - delBtnGap);
 
-            const routeFontSize = Math.max(15, Math.round(SCREEN_W * 0.043));
-            const scheduleFontSize = Math.max(13, Math.round(SCREEN_W * 0.035));
-            const dateMetaFontSize = Math.max(11, Math.round(SCREEN_W * 0.031));
-            const delFontSize = Math.max(13, Math.round(SCREEN_W * 0.036));
-            const actionBtnFontSize = Math.max(16, Math.round(SCREEN_W * 0.046));
+            const routeFontSize = Math.max(15, rMin(0.043));
+            const scheduleFontSize = Math.max(13, rMin(0.035));
+            const dateMetaFontSize = Math.max(11, rMin(0.031));
+            const delFontSize = Math.max(13, rMin(0.036));
+            const actionBtnFontSize = Math.max(16, rMin(0.046));
 
             if (!trips.length) {
-                const emptyBoxH = Math.round(SCREEN_H * 0.24);
+                const emptyBoxH = Math.max(74, rH(0.24));
                 hmUI.createWidget(widget.FILL_RECT, {
                     x: marginX,
                     y: currentY,
@@ -228,15 +253,13 @@ Page(
                     align_v: align.CENTER_V,
                 });
 
-                currentY += emptyBoxH + Math.round(SCREEN_H * 0.04);
+                currentY += emptyBoxH + rH(0.04);
             } else {
                 trips.forEach((entry, index) => {
                     const cardWidgets = [];
 
                     const fromName =
-                        entry?.from?.name ||
-                        entry?.trip?.legs?.[0]?.from?.name ||
-                        "Origin";
+                        entry?.from?.name || entry?.trip?.legs?.[0]?.from?.name || "Origin";
                     const toName =
                         entry?.to?.name ||
                         entry?.trip?.legs?.[entry?.trip?.legs?.length - 1]?.to?.name ||
@@ -272,7 +295,7 @@ Page(
                         })
                     );
 
-                    const accentW = Math.max(3, Math.round(SCREEN_W * 0.01));
+                    const accentW = Math.max(3, rMin(0.01));
                     const accentH = Math.round(cardH * 0.64);
                     cardWidgets.push(
                         hmUI.createWidget(widget.FILL_RECT, {
@@ -286,7 +309,7 @@ Page(
                     );
 
                     const textStartX = marginX + innerPadX + accentW;
-                    const textW = infoAreaW - innerPadX * 1.5 - accentW;
+                    const textW = Math.max(40, infoAreaW - innerPadX * 1.5 - accentW);
                     const row1H = Math.round(cardH * 0.3);
                     const row2H = Math.round(cardH * 0.25);
                     const row3H = Math.round(cardH * 0.25);
@@ -374,23 +397,21 @@ Page(
                                 if (w && typeof w.setProperty === "function") {
                                     try {
                                         w.setProperty(hmUI.prop.VISIBLE, false);
-                                    } catch (e) {
-                                        // ignore visibility error
-                                    }
+                                    } catch (_e) {}
                                 }
                             });
 
                             const remaining = refSelf.state.savedTrips.length;
                             countWidget.setProperty(hmUI.prop.MORE, {
-                                text:
-                                    remaining === 1
-                                        ? "1 saved route"
-                                        : `${remaining} saved routes`,
+                                text: remaining === 1 ? "1 saved route" : `${remaining} saved routes`,
                             });
 
                             showToast({ content: "Deleted Trip" });
 
-                            setTimeout(() => {
+                            if (refSelf.state.deleteTimer) {
+                                clearTimeout(refSelf.state.deleteTimer);
+                            }
+                            refSelf.state.deleteTimer = setTimeout(() => {
                                 replace({ url: "page/saved_trips" });
                             }, 120);
                         },
@@ -401,13 +422,12 @@ Page(
                     currentY += cardH + cardGap;
                 });
 
-                currentY += Math.round(SCREEN_H * 0.015);
+                currentY += rH(0.015);
             }
 
-            // Single Go Back Button
             const backBtnW = Math.round(usableW * 0.72);
             const backBtnX = Math.round((SCREEN_W - backBtnW) / 2);
-            const backBtnH = Math.round(SCREEN_H * 0.125);
+            const backBtnH = Math.max(46, rH(0.125));
 
             hmUI.createWidget(widget.BUTTON, {
                 x: backBtnX,
@@ -426,12 +446,11 @@ Page(
                 },
             });
 
-            // Bottom circular-screen scroll padding spacer
             hmUI.createWidget(widget.TEXT, {
                 x: 0,
-                y: currentY + backBtnH + Math.round(SCREEN_H * 0.03),
+                y: currentY + backBtnH + rH(0.03),
                 w: SCREEN_W,
-                h: Math.round(SCREEN_H * 0.18),
+                h: rH(0.22),
                 text: "",
             });
         },

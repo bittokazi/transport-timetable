@@ -1,12 +1,34 @@
 // page/input.js
-import { createWidget, widget, align, prop, setStatusBarVisible } from "@zos/ui";
+import {
+  createWidget,
+  deleteWidget,
+  widget,
+  align,
+  prop,
+  setStatusBarVisible,
+} from "@zos/ui";
 import { BasePage } from "@zeppos/zml/base-page";
-import { back } from "@zos/router";
+import { back, push } from "@zos/router";
 import { LocalStorage } from "@zos/storage";
 import { getDeviceInfo } from "@zos/device";
+import { setWakeUpRelaunch } from "@zos/display";
+import { log } from "@zos/utils";
 import appConfig from "./../common/config";
 
 const storage = new LocalStorage();
+
+function destroyWidgetSafe(w) {
+  if (!w) return;
+  try {
+    if (typeof w.remove === "function") {
+      w.remove();
+    } else {
+      deleteWidget(w);
+    }
+  } catch (_e) {
+    // Ignore stale widget handles
+  }
+}
 
 Page(
     BasePage({
@@ -15,19 +37,33 @@ Page(
         currentResults: [],
         favoritesList: [],
         selectionType: "FROM",
+        layoutMetrics: null,
       },
       onInit(params) {
+        try {
+          setWakeUpRelaunch({ relaunch: true });
+        } catch (e) {
+          log.error("Failed to set wake up relaunch", e);
+        }
+
         this.state.searchTimeout = null;
         this.state.currentResults = [];
         this.state.favoritesList = this.loadFavorites();
 
         try {
-          const parsedParams = typeof params === "string" ? JSON.parse(params) : params;
+          const parsedParams =
+              typeof params === "string" ? JSON.parse(params) : params;
           if (parsedParams && parsedParams.type) {
             this.state.selectionType = parsedParams.type;
           }
-        } catch (e) {
+        } catch (_e) {
           // fallback
+        }
+      },
+      onDestroy() {
+        if (this.state.searchTimeout) {
+          clearTimeout(this.state.searchTimeout);
+          this.state.searchTimeout = null;
         }
       },
       loadFavorites() {
@@ -35,13 +71,13 @@ Page(
           const saved = storage.getItem("favorite_places");
           if (!saved) return [];
 
-          const parsed = JSON.parse(saved);
+          const parsed = typeof saved === "string" ? JSON.parse(saved) : saved;
           return Array.isArray(parsed) ? parsed : [];
-        } catch (e) {
+        } catch (_e) {
           return [];
         }
       },
-      fetchData(ref, query, cb) {
+      fetchData(_ref, query, cb) {
         if (this.state.searchTimeout) {
           clearTimeout(this.state.searchTimeout);
           this.state.searchTimeout = null;
@@ -73,7 +109,9 @@ Page(
                     typeof result.body === "string"
                         ? JSON.parse(result.body)
                         : result.body;
-                this.state.currentResults = Array.isArray(responseBody) ? responseBody : [];
+                this.state.currentResults = Array.isArray(responseBody)
+                    ? responseBody
+                    : [];
                 cb(this.state.currentResults);
               })
               .catch(() => {
@@ -89,30 +127,44 @@ Page(
         let searchScrollOffset = 0;
         let favScrollOffset = 0;
         let isNumericMode = false;
+        let requestSeq = 0;
 
         let dynamicWidgets = [];
         let keyboardWidgets = [];
         let currentSuggestionsData = [];
 
-        // Retrieve dynamic device dimensions
-        const { width: SCREEN_W, height: SCREEN_H } = getDeviceInfo();
+        const deviceInfo = getDeviceInfo() || {};
+        const SCREEN_W = deviceInfo.width || 480;
+        const SCREEN_H = deviceInfo.height || SCREEN_W;
+        const minDim = Math.min(SCREEN_W, SCREEN_H);
+        const isRound =
+            Math.abs(SCREEN_W - SCREEN_H) <= Math.round(minDim * 0.08);
+
+        const rW = (ratio) => Math.round(SCREEN_W * ratio);
+        const rH = (ratio) => Math.round(SCREEN_H * ratio);
+        const rMin = (ratio) => Math.round(minDim * ratio);
+
+        this.state.layoutMetrics = { SCREEN_W, SCREEN_H, isRound, rW, rH };
+
         const VISIBLE_ROWS = 3;
-        const ITEM_H = 40;
-        const BTN_H = 36;
+        const ITEM_H = Math.max(34, rH(0.088));
+        const BTN_H = Math.max(30, Math.round(ITEM_H * 0.9));
 
-        // Responsive layout calculations (snapped to exact item rows)
-        const LIST_TOP = Math.round(SCREEN_H * 0.13);
-        const LIST_H = VISIBLE_ROWS * ITEM_H - 4;
-        const LIST_LEFT = Math.round(SCREEN_W * 0.11);
-        const LIST_W = SCREEN_W - LIST_LEFT - Math.round(SCREEN_W * 0.16);
-        const SCROLL_BTN_X = SCREEN_W - Math.round(SCREEN_W * 0.18);
+        const LIST_TOP = rH(0.125);
+        const LIST_H = VISIBLE_ROWS * ITEM_H - Math.max(2, rH(0.008));
+        const LIST_LEFT = Math.round(minDim * (isRound ? 0.11 : 0.06));
+        const scrollBtnW = Math.max(34, rMin(0.1));
+        const scrollBtnGap = Math.max(4, rMin(0.012));
+        const SCROLL_BTN_X = SCREEN_W - LIST_LEFT - scrollBtnW;
+        const LIST_W = Math.max(80, SCROLL_BTN_X - scrollBtnGap - LIST_LEFT);
 
+        const inputH = Math.max(32, rH(0.082));
         const inputWidget = createWidget(widget.TEXT, {
           x: Math.round(SCREEN_W * 0.08),
-          y: Math.round(SCREEN_H * 0.02),
+          y: rH(0.022),
           w: SCREEN_W - Math.round(SCREEN_W * 0.16),
-          h: 36,
-          text_size: 20,
+          h: inputH,
+          text_size: Math.max(15, rMin(0.044)),
           color: 0xffffff,
           align_h: align.CENTER_H,
           align_v: align.CENTER_V,
@@ -120,20 +172,12 @@ Page(
         });
 
         function clearDynamicWidgets() {
-          dynamicWidgets.forEach((widgetItem) => {
-            if (widgetItem && typeof widgetItem.remove === "function") {
-              widgetItem.remove();
-            }
-          });
+          dynamicWidgets.forEach(destroyWidgetSafe);
           dynamicWidgets = [];
         }
 
         function clearKeyboardWidgets() {
-          keyboardWidgets.forEach((widgetItem) => {
-            if (widgetItem && typeof widgetItem.remove === "function") {
-              widgetItem.remove();
-            }
-          });
+          keyboardWidgets.forEach(destroyWidgetSafe);
           keyboardWidgets = [];
         }
 
@@ -164,24 +208,32 @@ Page(
           if (bgClear) dynamicWidgets.push(bgClear);
 
           const isSearching = inputText.trim().length > 0;
+          const emptyY = LIST_TOP + Math.round((LIST_H - rH(0.07)) / 2);
+          const emptyH = Math.max(26, rH(0.07));
+          const rowFontSize = Math.max(12, rMin(0.033));
+          const scrollFontSize = Math.max(13, rMin(0.036));
 
           if (isSearching) {
             if (!currentSuggestionsData.length) {
               const emptyText = createWidget(widget.TEXT, {
                 x: LIST_LEFT,
-                y: LIST_TOP + 45,
+                y: emptyY,
                 w: LIST_W,
-                h: 30,
+                h: emptyH,
                 text: "Searching...",
-                text_size: 14,
+                text_size: rowFontSize,
                 color: 0x999999,
                 align_h: align.CENTER_H,
+                align_v: align.CENTER_V,
               });
               if (emptyText) dynamicWidgets.push(emptyText);
               return;
             }
 
-            const maxScroll = Math.max(0, (currentSuggestionsData.length - VISIBLE_ROWS) * ITEM_H);
+            const maxScroll = Math.max(
+                0,
+                (currentSuggestionsData.length - VISIBLE_ROWS) * ITEM_H
+            );
             if (searchScrollOffset < 0) searchScrollOffset = 0;
             if (searchScrollOffset > maxScroll) searchScrollOffset = maxScroll;
 
@@ -196,9 +248,9 @@ Page(
                 y,
                 w: LIST_W,
                 h: BTN_H,
-                radius: 8,
+                radius: Math.max(6, Math.round(BTN_H * 0.22)),
                 text: itemObj.name,
-                text_size: 14,
+                text_size: rowFontSize,
                 normal_color: 0x1d2b3a,
                 press_color: 0x2f4866,
                 click_func: () => {
@@ -214,11 +266,11 @@ Page(
               const upBtn = createWidget(widget.BUTTON, {
                 x: SCROLL_BTN_X,
                 y: LIST_TOP,
-                w: Math.round(SCREEN_W * 0.1),
+                w: scrollBtnW,
                 h: BTN_H,
                 radius: 6,
                 text: "▲",
-                text_size: 16,
+                text_size: scrollFontSize,
                 normal_color: 0x333333,
                 press_color: 0x555555,
                 click_func: () => {
@@ -229,15 +281,18 @@ Page(
               const downBtn = createWidget(widget.BUTTON, {
                 x: SCROLL_BTN_X,
                 y: LIST_TOP + LIST_H - BTN_H,
-                w: Math.round(SCREEN_W * 0.1),
+                w: scrollBtnW,
                 h: BTN_H,
                 radius: 6,
                 text: "▼",
-                text_size: 16,
+                text_size: scrollFontSize,
                 normal_color: 0x333333,
                 press_color: 0x555555,
                 click_func: () => {
-                  searchScrollOffset = Math.min(maxScroll, searchScrollOffset + ITEM_H);
+                  searchScrollOffset = Math.min(
+                      maxScroll,
+                      searchScrollOffset + ITEM_H
+                  );
                   renderContent();
                 },
               });
@@ -249,19 +304,23 @@ Page(
             if (!favorites.length) {
               const emptyText = createWidget(widget.TEXT, {
                 x: LIST_LEFT,
-                y: LIST_TOP + 45,
+                y: emptyY,
                 w: LIST_W,
-                h: 30,
+                h: emptyH,
                 text: "No favorite places saved",
-                text_size: 14,
+                text_size: rowFontSize,
                 color: 0x777777,
                 align_h: align.CENTER_H,
+                align_v: align.CENTER_V,
               });
               if (emptyText) dynamicWidgets.push(emptyText);
               return;
             }
 
-            const maxScroll = Math.max(0, (favorites.length - VISIBLE_ROWS) * ITEM_H);
+            const maxScroll = Math.max(
+                0,
+                (favorites.length - VISIBLE_ROWS) * ITEM_H
+            );
             if (favScrollOffset < 0) favScrollOffset = 0;
             if (favScrollOffset > maxScroll) favScrollOffset = maxScroll;
 
@@ -276,9 +335,9 @@ Page(
                 y,
                 w: LIST_W,
                 h: BTN_H,
-                radius: 8,
+                radius: Math.max(6, Math.round(BTN_H * 0.22)),
                 text: favorite.name,
-                text_size: 14,
+                text_size: rowFontSize,
                 normal_color: 0x2a2a2a,
                 press_color: 0x404040,
                 click_func: () => {
@@ -293,11 +352,11 @@ Page(
               const upBtn = createWidget(widget.BUTTON, {
                 x: SCROLL_BTN_X,
                 y: LIST_TOP,
-                w: Math.round(SCREEN_W * 0.1),
+                w: scrollBtnW,
                 h: BTN_H,
                 radius: 6,
                 text: "▲",
-                text_size: 16,
+                text_size: scrollFontSize,
                 normal_color: 0x333333,
                 press_color: 0x555555,
                 click_func: () => {
@@ -308,11 +367,11 @@ Page(
               const downBtn = createWidget(widget.BUTTON, {
                 x: SCROLL_BTN_X,
                 y: LIST_TOP + LIST_H - BTN_H,
-                w: Math.round(SCREEN_W * 0.1),
+                w: scrollBtnW,
                 h: BTN_H,
                 radius: 6,
                 text: "▼",
-                text_size: 16,
+                text_size: scrollFontSize,
                 normal_color: 0x333333,
                 press_color: 0x555555,
                 click_func: () => {
@@ -327,31 +386,34 @@ Page(
         }
 
         function refreshInput() {
-          if (inputWidget) {
-            inputWidget.setProperty(prop.TEXT, inputText || "Type location...");
+          if (!inputWidget) return;
+          const currentSeq = ++requestSeq;
+          const query = inputText;
 
-            if (!inputText.trim()) {
-              searchScrollOffset = 0;
-              currentSuggestionsData = [];
-              renderContent();
-              return;
-            }
+          inputWidget.setProperty(prop.TEXT, query || "Type location...");
 
-            refPage.fetchData(refPage, inputText, (data) => {
-              currentSuggestionsData = [];
-              if (Array.isArray(data)) {
-                data.forEach((item) => {
-                  if (item && item.name) {
-                    currentSuggestionsData.push({
-                      name: item.name,
-                      rawPayload: item,
-                    });
-                  }
-                });
-              }
-              renderContent();
-            });
+          if (!query.trim()) {
+            searchScrollOffset = 0;
+            currentSuggestionsData = [];
+            renderContent();
+            return;
           }
+
+          refPage.fetchData(refPage, query, (data) => {
+            if (currentSeq !== requestSeq) return;
+            currentSuggestionsData = [];
+            if (Array.isArray(data)) {
+              data.forEach((item) => {
+                if (item && item.name) {
+                  currentSuggestionsData.push({
+                    name: item.name,
+                    rawPayload: item,
+                  });
+                }
+              });
+            }
+            renderContent();
+          });
         }
 
         function handleKeyInput(key) {
@@ -362,46 +424,72 @@ Page(
           refreshInput();
         }
 
-        // Keyboard sizing and positioning packed cleanly right under the list area
-        const keyboardStartY = Math.round(SCREEN_H * 0.45);
-        const rowHeight = Math.round(SCREEN_H * 0.075);
-        const keyW = Math.floor((SCREEN_W - 48) / 9);
+        // Keyboard sizing and positioning packed cleanly under the list area
+        const keyboardStartY = rH(0.45);
+        const rowHeight = rH(0.075);
+        const keyGap = Math.max(2, rMin(0.006));
+        const keyMarginX = Math.round(minDim * (isRound ? 0.08 : 0.04));
+        const keyW = Math.max(
+            20,
+            Math.floor((SCREEN_W - keyMarginX * 2 - keyGap * 8) / 9)
+        );
         const keyH = Math.round(rowHeight * 0.85);
+        const keyFontSize = Math.max(11, rMin(0.03));
+        const toggleFontSize = Math.max(9, rMin(0.023));
 
         function centerRow(keys) {
-          return Math.round((SCREEN_W - (keys.length * keyW + (keys.length - 1) * 3)) / 2);
+          return Math.round(
+              (SCREEN_W - (keys.length * keyW + (keys.length - 1) * keyGap)) / 2
+          );
         }
 
         function renderKeyboard() {
           clearKeyboardWidgets();
 
-          // Both modes use exactly 9 columns so key widths and alignments match perfectly
           const rows = isNumericMode
               ? [
-                { keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], y: keyboardStartY },
-                { keys: ["0", "-", "/", ":", ".", ",", "@", "(", ")"], y: keyboardStartY + rowHeight },
-                { keys: ["ABC", "_", "#", "+", "&", "!", "?", "00", ""], y: keyboardStartY + rowHeight * 2 },
+                {
+                  keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+                  y: keyboardStartY,
+                },
+                {
+                  keys: ["0", "-", "/", ":", ".", ",", "@", "(", ")"],
+                  y: keyboardStartY + rowHeight,
+                },
+                {
+                  keys: ["ABC", "_", "#", "+", "&", "!", "?", "00", ""],
+                  y: keyboardStartY + rowHeight * 2,
+                },
               ]
               : [
-                { keys: ["Q", "W", "E", "R", "T", "Y", "U", "I", "O"], y: keyboardStartY },
-                { keys: ["P", "A", "S", "D", "F", "G", "H", "J", "K"], y: keyboardStartY + rowHeight },
-                { keys: ["?123", "L", "Z", "X", "C", "V", "B", "N", "M"], y: keyboardStartY + rowHeight * 2 },
+                {
+                  keys: ["Q", "W", "E", "R", "T", "Y", "U", "I", "O"],
+                  y: keyboardStartY,
+                },
+                {
+                  keys: ["P", "A", "S", "D", "F", "G", "H", "J", "K"],
+                  y: keyboardStartY + rowHeight,
+                },
+                {
+                  keys: ["?123", "L", "Z", "X", "C", "V", "B", "N", "M"],
+                  y: keyboardStartY + rowHeight * 2,
+                },
               ];
 
           rows.forEach((row) => {
             const startX = centerRow(row.keys);
             row.keys.forEach((key, index) => {
-              if (key === "") return; // Skip empty spacer button on numeric row 3
+              if (key === "") return;
 
               const isToggle = key === "?123" || key === "ABC";
               const btn = createWidget(widget.BUTTON, {
-                x: startX + index * (keyW + 3),
+                x: startX + index * (keyW + keyGap),
                 y: row.y,
                 w: keyW,
                 h: keyH,
-                radius: 6,
+                radius: Math.max(4, rMin(0.013)),
                 text: key,
-                text_size: isToggle ? 10 : 14,
+                text_size: isToggle ? toggleFontSize : keyFontSize,
                 normal_color: isToggle ? 0x1f3c5c : 0x2d2d2d,
                 press_color: isToggle ? 0x2f557f : 0x444444,
                 click_func: () => {
@@ -422,16 +510,18 @@ Page(
         }
 
         // Control Row (BACK, SPACE, DEL) positioned safely below the 3 keyboard rows
-        const controlRowY = keyboardStartY + rowHeight * 3 + 4;
-        const controlH = Math.round(rowHeight * 0.85);
+        const controlRowY = keyboardStartY + rowHeight * 3 + Math.max(3, rH(0.01));
+        const controlH = Math.max(28, Math.round(rowHeight * 0.85));
+        const ctrlGap = Math.max(4, rMin(0.01));
 
-        const btnMargin = Math.round(SCREEN_W * 0.08);
+        const btnMargin = Math.round(minDim * (isRound ? 0.11 : 0.06));
         const usableWidth = SCREEN_W - btnMargin * 2;
         const backW = Math.round(usableWidth * 0.22);
         const delW = Math.round(usableWidth * 0.22);
-        const spaceW = usableWidth - backW - delW - 8;
-        const spaceX = btnMargin + backW + 4;
-        const delX = spaceX + spaceW + 4;
+        const spaceW = Math.max(40, usableWidth - backW - delW - ctrlGap * 2);
+        const spaceX = btnMargin + backW + ctrlGap;
+        const delX = spaceX + spaceW + ctrlGap;
+        const ctrlFontSize = Math.max(10, rMin(0.027));
 
         createWidget(widget.BUTTON, {
           x: btnMargin,
@@ -440,7 +530,7 @@ Page(
           h: controlH,
           radius: 6,
           text: "BACK",
-          text_size: 12,
+          text_size: ctrlFontSize,
           normal_color: 0x333333,
           press_color: 0x555555,
           click_func: () => back(),
@@ -453,7 +543,7 @@ Page(
           h: controlH,
           radius: 6,
           text: "SPACE",
-          text_size: 13,
+          text_size: ctrlFontSize,
           normal_color: 0x222222,
           press_color: 0x444444,
           click_func: () => handleKeyInput(" "),
@@ -466,7 +556,7 @@ Page(
           h: controlH,
           radius: 6,
           text: "DEL",
-          text_size: 12,
+          text_size: ctrlFontSize,
           normal_color: 0xaa2222,
           press_color: 0xcc3333,
           click_func: () => {
@@ -480,6 +570,8 @@ Page(
 
         renderKeyboard();
         renderContent();
+
+        void push;
       },
-    }),
+    })
 );

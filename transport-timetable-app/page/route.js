@@ -12,6 +12,7 @@ import { showToast } from "@zos/interaction";
 import { iconMap } from "./lib/image_map";
 
 const SAVED_TRIPS_KEY = "saved_trips";
+const START_TRIP_GRACE_MS = 10 * 60 * 1000;
 
 // --- Helper Functions for Time & Date Parsing ---
 function parseTimeValue(value) {
@@ -433,7 +434,7 @@ Page(
                     );
                 };
 
-                // Start-point gutter marker above the first leg (always START + scheduled time; never mutates to NOW)
+                // Start-point gutter marker above the first leg
                 if (legs.length > 0) {
                     const startStubTop = Math.max(rH(0.22), currentY - rH(0.055));
                     const startStubH = Math.max(
@@ -631,8 +632,6 @@ Page(
                             })
                         );
 
-                        // Zero-disappearing-pills rule: on the last leg, if NOW would collide with END,
-                        // merge into a single amber NOW / HH:MM pill at the terminal marker instead of hiding it.
                         const nearLastEnd =
                             isLastLeg && markerY + Math.round(pillH / 2) >= endPillTop - rH(0.008);
 
@@ -908,6 +907,42 @@ Page(
                 const btnX = Math.round((SCREEN_W - btnW) / 2);
                 const btnH = rH(0.129);
                 const btnGap = rH(0.027);
+
+                const tripEndMs =
+                    parseTimeValue(this.state.trip?.end)?.getTime() ??
+                    (lastLegEndObj ? lastLegEndObj.getTime() : null);
+                const canStartTrip =
+                    legs.length > 0 &&
+                    (tripEndMs === null || nowMs <= tripEndMs + START_TRIP_GRACE_MS);
+
+                if (canStartTrip) {
+                    trackWidget(
+                        hmUI.createWidget(widget.BUTTON, {
+                            x: btnX,
+                            y: currentY,
+                            w: btnW,
+                            h: btnH,
+                            radius: Math.round(btnH / 2),
+                            text: "Start Trip",
+                            text_size: rW(0.046),
+                            normal_color: 0xffaa00,
+                            press_color: 0xe69500,
+                            color: 0x000000,
+                            click_func: () => {
+                                push({
+                                    url: "page/active_trip",
+                                    params: {
+                                        trip: refSelf.state.trip,
+                                        from: refSelf.state.from,
+                                        to: refSelf.state.to,
+                                    },
+                                });
+                            },
+                        })
+                    );
+
+                    currentY += btnH + btnGap;
+                }
 
                 // SAVE TRIP Action Button (above View Map, hidden when opened from Saved Trips)
                 if (!refSelf.state.hideSaveButton) {

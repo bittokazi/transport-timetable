@@ -42,7 +42,8 @@
             "page/date_pick",
             "page/time_pick",
             "page/map_view",
-            "page/saved_trips"
+            "page/saved_trips",
+            "page/active_trip"
           ]
         },
         "app-side": {

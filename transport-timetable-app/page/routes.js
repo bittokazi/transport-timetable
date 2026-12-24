@@ -10,7 +10,6 @@ import { iconMap } from "./lib/image_map";
 import appConfig from "./../common/config";
 import { APP_VERSION } from "./../common/version";
 
-// Pure text representations for testing fallback
 const textIconMap = {
   walk: "WK",
   bus: "BUS",
@@ -27,11 +26,17 @@ const assetMap = iconMap;
 Page(
     BasePage({
       keepAlive: true,
-      state: {},
+      state: {
+        clockTimer: null,
+        layoutMetrics: null,
+      },
       onInit(param) {
-        setWakeUpRelaunch({
-          relaunch: true,
-        });
+        try {
+          setWakeUpRelaunch({ relaunch: true });
+        } catch (e) {
+          log.error("Failed to set wake up relaunch", e);
+        }
+
         if (param) {
           try {
             const parsed = typeof param === "string" ? JSON.parse(param) : param;
@@ -46,17 +51,38 @@ Page(
           }
         }
       },
+      onDestroy() {
+        if (this.state.clockTimer) {
+          clearInterval(this.state.clockTimer);
+          this.state.clockTimer = null;
+        }
+      },
       build() {
         setStatusBarVisible(false);
-        const { width: SCREEN_W, height: SCREEN_H } = getDeviceInfo();
+
+        const deviceInfo = getDeviceInfo() || {};
+        const SCREEN_W = deviceInfo.width || 480;
+        const SCREEN_H = deviceInfo.height || SCREEN_W;
+        const minDim = Math.min(SCREEN_W, SCREEN_H);
+        const isRound =
+            Math.abs(SCREEN_W - SCREEN_H) <= Math.round(minDim * 0.08);
+
         const rW = (ratio) => Math.round(SCREEN_W * ratio);
         const rH = (ratio) => Math.round(SCREEN_H * ratio);
 
         const margin = rW(0.06);
         const usableW = SCREEN_W - margin * 2;
+        this.state.layoutMetrics = {
+          SCREEN_W,
+          SCREEN_H,
+          isRound,
+          rW,
+          rH,
+          width: Math.min(rW(0.82), usableW),
+        };
+
         let currentY = rH(0.1);
 
-        // Current Time Display
         const clockH = rH(0.062);
         const timeWidget = hmUI.createWidget(widget.TEXT, {
           x: margin,
@@ -73,26 +99,22 @@ Page(
           const now = new Date();
           const hh = String(now.getHours()).padStart(2, "0");
           const mm = String(now.getMinutes()).padStart(2, "0");
-
-          timeWidget.setProperty(hmUI.prop.MORE, {
-            text: `${hh}:${mm}`,
-          });
+          timeWidget.setProperty(hmUI.prop.MORE, { text: `${hh}:${mm}` });
         };
 
         updateCurrentTime();
-        setInterval(updateCurrentTime, 60000);
+        if (!this.state.clockTimer) {
+          this.state.clockTimer = setInterval(updateCurrentTime, 60000);
+        }
 
         const app = getApp();
         if (!app.globalData) app.globalData = {};
 
-        // Helper to calculate total duration in minutes (with durationSeconds fallback)
         function calculateDuration(itinerary) {
           const { start, end, durationSeconds } = itinerary || {};
           if (start && end) {
             const diff = new Date(end).getTime() - new Date(start).getTime();
-            if (!isNaN(diff)) {
-              return Math.round(diff / 60000);
-            }
+            if (!isNaN(diff)) return Math.round(diff / 60000);
           }
           if (typeof durationSeconds === "number" && !isNaN(durationSeconds)) {
             return Math.round(durationSeconds / 60);
@@ -100,7 +122,6 @@ Page(
           return 0;
         }
 
-        // Helper to convert ISO timestamp (UTC or offset) into the watch's local HH:MM
         function formatTime(isoString) {
           if (!isoString) return "--:--";
           const dateObj = new Date(isoString);
@@ -112,30 +133,22 @@ Page(
           return `${hh}:${mm}`;
         }
 
-        // Helper to safely format output string based on relative minutes
         function formatRelativeOutput(diffMins) {
           if (diffMins > 0) {
-            if (diffMins < 60) {
-              return `In ${diffMins} min`;
-            }
+            if (diffMins < 60) return `In ${diffMins} min`;
             const hours = Math.floor(diffMins / 60);
             const mins = diffMins % 60;
             return mins > 0 ? `In ${hours}h ${mins}m` : `In ${hours}h`;
           }
-          if (diffMins === 0) {
-            return "Now";
-          }
+          if (diffMins === 0) return "Now";
           return "Passed";
         }
 
-        // Helper to calculate "In X min" from now until trip start globally across timezones
         function getRelativeStartTime(startIsoString) {
           if (!startIsoString) return "";
-
           const now = new Date();
           const start = new Date(startIsoString);
           if (isNaN(start.getTime())) return "";
-
           const diffMins = Math.round((start.getTime() - now.getTime()) / 60000);
           return formatRelativeOutput(diffMins);
         }
@@ -156,7 +169,6 @@ Page(
           return transfers === 1 ? "1 tr" : `${transfers} tr`;
         }
 
-        // Main Header Title
         const headerH = rH(0.083);
         hmUI.createWidget(widget.TEXT, {
           x: margin,
@@ -171,27 +183,17 @@ Page(
 
         currentY += headerH + rH(0.03);
 
-        // ----------------------------------------------------
-        // Convert Local Date & Time into true UTC ISO 8601 format
-        // ----------------------------------------------------
         let formattedMotisTime = "";
         if (this.state.date && this.state.time) {
           const [year, month, day] = this.state.date.split("-").map(Number);
           const [hour, minute] = this.state.time.split(":").map(Number);
-
-          // Builds Date in device's local timezone and converts accurately to UTC ISO string
           const localDateObj = new Date(year, month - 1, day, hour, minute, 0);
           formattedMotisTime = encodeURIComponent(localDateObj.toISOString());
         }
 
-        // ----------------------------------------------------
-        // Format Location Payloads for Backend Parsing
-        // ----------------------------------------------------
         const getId = (id) => {
           if (!id || typeof id !== "string") return "";
-          if (id.includes("way") || id.includes("node")) {
-            return "";
-          }
+          if (id.includes("way") || id.includes("node")) return "";
           return id;
         };
 
@@ -271,16 +273,19 @@ Page(
             spinnerTimer = null;
           }
           if (loadingArc) {
-            hmUI.deleteWidget(loadingArc);
+            try {
+              hmUI.deleteWidget(loadingArc);
+            } catch (_e) {}
             loadingArc = null;
           }
           if (loadingText) {
-            hmUI.deleteWidget(loadingText);
+            try {
+              hmUI.deleteWidget(loadingText);
+            } catch (_e) {}
             loadingText = null;
           }
         };
 
-        // Isolated UI rendering engine
         const renderUI = (data) => {
           hideLoading();
 
@@ -317,7 +322,6 @@ Page(
                   firstTransitLeg?.from?.scheduledTrack ||
                   "";
 
-              // 1. Base Card Layout Background Shape
               hmUI.createWidget(widget.BUTTON, {
                 x: CARD_X,
                 y: currentY,
@@ -328,7 +332,6 @@ Page(
                 press_color: 0x333333,
               });
 
-              // 2. Render Local Departure & Arrival Times (Top-Left)
               const timeString = `${formatTime(itinerary.start)} - ${formatTime(itinerary.end)}`;
               const durationW = Math.round(innerW * 0.34);
               const timeW = innerW - durationW - Math.round(innerW * 0.03);
@@ -343,7 +346,6 @@ Page(
                 align_v: align.CENTER_V,
               });
 
-              // 3. Render Calculated Total Duration + Status (Top-Right)
               const durationMinutes = calculateDuration(itinerary);
               const statusPrefix = hasCancelled ? "CXL " : "";
               const durationLabel = `${statusPrefix}${durationMinutes} min`;
@@ -365,7 +367,6 @@ Page(
                 align_v: align.CENTER_V,
               });
 
-              // 4. Horizontal Leg Timeline (Middle Row)
               let startIconX = CARD_X + padX;
               const MAX_X = CARD_X + CARD_W - padX;
 
@@ -452,7 +453,6 @@ Page(
                 }
               }
 
-              // 5. Bottom Row: Countdown (Left) + Transfers & Track (Right)
               const bottomY = currentY + CARD_H - padY - rowH;
               const relativeTimeStr = getRelativeStartTime(itinerary.start);
               const transferLabel = getTransferLabel(itinerary.transfers);
@@ -490,7 +490,6 @@ Page(
                 });
               }
 
-              // Transparent full-card touch hitbox over everything
               const cardHitbox = hmUI.createWidget(widget.TEXT, {
                 x: CARD_X,
                 y: currentY,
@@ -498,7 +497,6 @@ Page(
                 h: CARD_H,
                 text: "",
               });
-
               cardHitbox.addEventListener(event.CLICK_DOWN, () => {
                 push({
                   url: "page/route",
@@ -516,7 +514,6 @@ Page(
 
           currentY += rH(0.042);
 
-          // Persistent Global Back Control Button
           const btnW = Math.min(rW(0.75), usableW);
           const btnX = Math.round((SCREEN_W - btnW) / 2);
           const btnH = rH(0.125);
@@ -531,13 +528,18 @@ Page(
             text_size: rW(0.046),
             normal_color: 0x222222,
             press_color: 0x333333,
-            click_func: () => {
-              back();
-            },
+            click_func: () => back(),
+          });
+
+          hmUI.createWidget(widget.TEXT, {
+            x: 0,
+            y: currentY + btnH + rH(0.03),
+            w: SCREEN_W,
+            h: rH(0.18),
+            text: "",
           });
         };
 
-        // Cache Core Validation Engine
         if (
             app.globalData.routeCacheData &&
             app.globalData.routeCacheQuery === queryStr
@@ -545,9 +547,7 @@ Page(
           log.info("Rendering routes directly from persistent globalApp cache");
           renderUI(app.globalData.routeCacheData);
         } else {
-          log.info(
-              "Cache miss or fresh query coordinates/time. Fetching from API endpoint..."
-          );
+          log.info("Cache miss or fresh query coordinates/time. Fetching from API endpoint...");
           showLoading();
           this.fetchData(queryStr, (data) => {
             if (data?.data?.plan?.itineraries) {
@@ -586,9 +586,7 @@ Page(
             .catch((err) => {
               log.error("Error fetching protected data itinerary:", err);
               if (err.data && err.data.error == "limit_reached") {
-                cb({
-                  error: err.data.message || "Unknown error",
-                });
+                cb({ error: err.data.message || "Unknown error" });
               } else {
                 cb(null);
               }

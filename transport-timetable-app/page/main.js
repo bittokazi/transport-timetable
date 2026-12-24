@@ -30,12 +30,14 @@ Page(
         geoTimeout: null,
         isLocating: false,
         activeTarget: null,
+        layoutMetrics: null,
       },
 
       onInit() {
-        setWakeUpRelaunch({
-          relaunch: true,
-        });
+        try {
+          setWakeUpRelaunch({ relaunch: true });
+        } catch (_e) {}
+
         const app = getApp();
         const globalData = app.globalData || {};
 
@@ -46,8 +48,7 @@ Page(
         const hh = String(now.getHours()).padStart(2, "0");
         const min = String(now.getMinutes()).padStart(2, "0");
 
-        this.state.selectedDate =
-            globalData["routeDate"] || `${yyyy}-${mm}-${dd}`;
+        this.state.selectedDate = globalData["routeDate"] || `${yyyy}-${mm}-${dd}`;
         this.state.selectedTime = globalData["routeTime"] || `${hh}:${min}`;
       },
 
@@ -63,10 +64,7 @@ Page(
         ) {
           this.state.selectedDate = globalData["routeDate"];
           if (this.state.dateTextWidget) {
-            this.state.dateTextWidget.setProperty(
-                prop.TEXT,
-                this.state.selectedDate
-            );
+            this.state.dateTextWidget.setProperty(prop.TEXT, this.state.selectedDate);
           }
         }
 
@@ -76,10 +74,7 @@ Page(
         ) {
           this.state.selectedTime = globalData["routeTime"];
           if (this.state.timeTextWidget) {
-            this.state.timeTextWidget.setProperty(
-                prop.TEXT,
-                this.state.selectedTime
-            );
+            this.state.timeTextWidget.setProperty(prop.TEXT, this.state.selectedTime);
           }
         }
       },
@@ -95,9 +90,7 @@ Page(
         if (this.state.fromTextWidget) {
           const fromSelection = globalData["fromSelection"];
           const fromName =
-              fromSelection && fromSelection.name
-                  ? fromSelection.name
-                  : "Select From";
+              fromSelection && fromSelection.name ? fromSelection.name : "Select From";
           this.state.fromTextWidget.setProperty(prop.MORE, {
             text: fromName,
             color: fromSelection ? 0xffffff : 0x999999,
@@ -139,7 +132,7 @@ Page(
           if (this.state.geolocation) {
             try {
               this.state.geolocation.stop();
-            } catch (e) {}
+            } catch (_e) {}
           }
         };
 
@@ -160,9 +153,7 @@ Page(
         this.state.activeTarget = targetType;
 
         const targetWidget =
-            targetType === "FROM"
-                ? this.state.fromTextWidget
-                : this.state.toTextWidget;
+            targetType === "FROM" ? this.state.fromTextWidget : this.state.toTextWidget;
 
         if (targetWidget) {
           targetWidget.setProperty(prop.MORE, {
@@ -196,8 +187,8 @@ Page(
 
                   const locationObj = {
                     name: "Current Location",
-                    lat: lat,
-                    lon: lon,
+                    lat,
+                    lon,
                     latitude: lat,
                     longitude: lon,
                   };
@@ -224,7 +215,7 @@ Page(
               showToast({ content: "GPS timeout - try outdoors" });
             }
           }, 20000);
-        } catch (e) {
+        } catch (_e) {
           this.cleanupGeolocation(false);
           this.syncSelectionUI();
           showToast({ content: "GPS error" });
@@ -236,38 +227,64 @@ Page(
         const app = getApp();
         const globalData = app.globalData || {};
 
-        const { width: deviceWidth } = getDeviceInfo();
-        const containerWidth = Math.min(380, Math.round(deviceWidth * 0.82));
-        const containerX = Math.round((deviceWidth - containerWidth) / 2);
+        const deviceInfo = getDeviceInfo() || {};
+        const SCREEN_W = deviceInfo.width || 480;
+        const SCREEN_H = deviceInfo.height || SCREEN_W;
+        const minDim = Math.min(SCREEN_W, SCREEN_H);
+        const isRound =
+            Math.abs(SCREEN_W - SCREEN_H) <= Math.round(minDim * 0.08);
 
-        const locBtnWidth = 64;
-        const locBtnGap = 8;
+        const rW = (ratio) => Math.round(SCREEN_W * ratio);
+        const rH = (ratio) => Math.round(SCREEN_H * ratio);
+        const rMin = (ratio) => Math.round(minDim * ratio);
+
+        const containerWidth = Math.min(
+            Math.round(minDim * 0.84),
+            Math.round(SCREEN_W * (isRound ? 0.82 : 0.9))
+        );
+        const containerX = Math.round((SCREEN_W - containerWidth) / 2);
+
+        this.state.layoutMetrics = {
+          SCREEN_W,
+          SCREEN_H,
+          isRound,
+          rW,
+          rH,
+          width: containerWidth,
+        };
+
+        const locBtnWidth = Math.max(48, rMin(0.135));
+        const locBtnGap = Math.max(6, rMin(0.018));
         const inputBoxWidth = containerWidth - locBtnWidth - locBtnGap;
         const locBtnX = containerX + inputBoxWidth + locBtnGap;
 
-        let currentY = Math.round(deviceWidth * 0.09);
+        const inputH = Math.max(54, rH(0.142));
+        const rowStep = inputH + Math.max(10, rH(0.025));
+        const inputRadius = Math.round(inputH * 0.26);
+        const textPadX = Math.max(10, rMin(0.03));
+
+        let currentY = rH(0.09);
         const fromRowY = currentY;
 
-        // 1. "Select From" Element + Location Button
         const fromText = globalData["fromSelection"]?.name || "Select From";
 
         createWidget(widget.BUTTON, {
           x: containerX,
           y: currentY,
           w: inputBoxWidth,
-          h: 68,
-          radius: 18,
+          h: inputH,
+          radius: inputRadius,
           normal_color: 0x1a1a1a,
           press_color: 0x2d2d2d,
         });
 
         this.state.fromTextWidget = createWidget(widget.TEXT, {
-          x: containerX + 14,
+          x: containerX + textPadX,
           y: currentY,
-          w: inputBoxWidth - 28,
-          h: 68,
+          w: Math.max(40, inputBoxWidth - textPadX * 2),
+          h: inputH,
           color: globalData["fromSelection"] ? 0xffffff : 0x999999,
-          text_size: 24,
+          text_size: Math.max(16, rMin(0.05)),
           align_h: align.CENTER_H,
           align_v: align.CENTER_V,
           text_style: text_style.ELLIPSIS,
@@ -278,10 +295,9 @@ Page(
           x: containerX,
           y: currentY,
           w: inputBoxWidth,
-          h: 68,
+          h: inputH,
           text: "",
         });
-
         fromClickTarget.addEventListener(event.CLICK_DOWN, () => {
           push({ url: "page/input", params: { type: "FROM" } });
         });
@@ -290,42 +306,40 @@ Page(
           x: locBtnX,
           y: currentY,
           w: locBtnWidth,
-          h: 68,
-          radius: 18,
+          h: inputH,
+          radius: inputRadius,
           normal_color: 0x132638,
           press_color: 0x1f3f5c,
           text: "⊙",
-          text_size: 28,
+          text_size: Math.max(18, rMin(0.058)),
           color: 0x29b6f6,
         });
-
         fromLocBtn.addEventListener(event.CLICK_DOWN, () => {
           this.fetchCurrentLocation("FROM");
         });
 
-        currentY += 80;
+        currentY += rowStep;
         const toRowY = currentY;
 
-        // 2. "Select To" Element + Location Button
         const toText = globalData["toSelection"]?.name || "Select To";
 
         createWidget(widget.BUTTON, {
           x: containerX,
           y: currentY,
           w: inputBoxWidth,
-          h: 68,
-          radius: 18,
+          h: inputH,
+          radius: inputRadius,
           normal_color: 0x1a1a1a,
           press_color: 0x2d2d2d,
         });
 
         this.state.toTextWidget = createWidget(widget.TEXT, {
-          x: containerX + 14,
+          x: containerX + textPadX,
           y: currentY,
-          w: inputBoxWidth - 28,
-          h: 68,
+          w: Math.max(40, inputBoxWidth - textPadX * 2),
+          h: inputH,
           color: globalData["toSelection"] ? 0xffffff : 0x999999,
-          text_size: 24,
+          text_size: Math.max(16, rMin(0.05)),
           align_h: align.CENTER_H,
           align_v: align.CENTER_V,
           text_style: text_style.ELLIPSIS,
@@ -336,10 +350,9 @@ Page(
           x: containerX,
           y: currentY,
           w: inputBoxWidth,
-          h: 68,
+          h: inputH,
           text: "",
         });
-
         toClickTarget.addEventListener(event.CLICK_DOWN, () => {
           push({ url: "page/input", params: { type: "TO" } });
         });
@@ -348,23 +361,21 @@ Page(
           x: locBtnX,
           y: currentY,
           w: locBtnWidth,
-          h: 68,
-          radius: 18,
+          h: inputH,
+          radius: inputRadius,
           normal_color: 0x132638,
           press_color: 0x1f3f5c,
           text: "⊙",
-          text_size: 28,
+          text_size: Math.max(18, rMin(0.058)),
           color: 0x29b6f6,
         });
-
         toLocBtn.addEventListener(event.CLICK_DOWN, () => {
           this.fetchCurrentLocation("TO");
         });
 
-        // 2.5 Floating Swap Button centered between From & To input boxes
-        const swapSize = 44;
+        const swapSize = Math.max(34, rMin(0.092));
         const swapX = containerX + Math.round((inputBoxWidth - swapSize) / 2);
-        const swapY = Math.round((fromRowY + 68 + toRowY - swapSize) / 2);
+        const swapY = Math.round((fromRowY + inputH + toRowY - swapSize) / 2);
 
         const swapBtn = createWidget(widget.BUTTON, {
           x: swapX,
@@ -375,25 +386,26 @@ Page(
           normal_color: 0x2c2c2c,
           press_color: 0x454545,
           text: "⇅",
-          text_size: 22,
+          text_size: Math.max(15, rMin(0.046)),
           color: 0x00e676,
         });
-
         swapBtn.addEventListener(event.CLICK_DOWN, () => {
           this.swapLocations();
         });
 
-        currentY += 80;
+        currentY += rowStep;
 
-        // 3. Date & Time Action Selectors
-        const splitWidth = Math.round(containerWidth / 2) - 8;
+        const splitGap = Math.max(10, rMin(0.033));
+        const splitWidth = Math.round((containerWidth - splitGap) / 2);
+        const dtH = Math.max(46, rH(0.125));
+        const dtRadius = Math.round(dtH * 0.26);
 
         createWidget(widget.BUTTON, {
           x: containerX,
           y: currentY,
           w: splitWidth,
-          h: 60,
-          radius: 16,
+          h: dtH,
+          radius: dtRadius,
           normal_color: 0x24190b,
           press_color: 0x3d2b14,
         });
@@ -402,9 +414,9 @@ Page(
           x: containerX,
           y: currentY,
           w: splitWidth,
-          h: 60,
+          h: dtH,
           color: 0xffa726,
-          text_size: 22,
+          text_size: Math.max(14, rMin(0.045)),
           align_h: align.CENTER_H,
           align_v: align.CENTER_V,
           text_style: text_style.NONE,
@@ -415,31 +427,32 @@ Page(
           x: containerX,
           y: currentY,
           w: splitWidth,
-          h: 60,
+          h: dtH,
           text: "",
         });
-
         dateWidget.addEventListener(event.CLICK_DOWN, () => {
           push({ url: "page/date_pick" });
         });
 
+        const timeX = containerX + splitWidth + splitGap;
+
         createWidget(widget.BUTTON, {
-          x: containerX + splitWidth + 16,
+          x: timeX,
           y: currentY,
           w: splitWidth,
-          h: 60,
-          radius: 16,
+          h: dtH,
+          radius: dtRadius,
           normal_color: 0x0a1b24,
           press_color: 0x122e3d,
         });
 
         this.state.timeTextWidget = createWidget(widget.TEXT, {
-          x: containerX + splitWidth + 16,
+          x: timeX,
           y: currentY,
           w: splitWidth,
-          h: 60,
+          h: dtH,
           color: 0x29b6f6,
-          text_size: 22,
+          text_size: Math.max(14, rMin(0.045)),
           align_h: align.CENTER_H,
           align_v: align.CENTER_V,
           text_style: text_style.NONE,
@@ -447,36 +460,31 @@ Page(
         });
 
         const timeWidget = createWidget(widget.TEXT, {
-          x: containerX + splitWidth + 16,
+          x: timeX,
           y: currentY,
           w: splitWidth,
-          h: 60,
+          h: dtH,
           text: "",
         });
-
         timeWidget.addEventListener(event.CLICK_DOWN, () => {
           push({ url: "page/time_pick" });
         });
 
-        currentY += 76;
+        currentY += dtH + Math.max(10, rH(0.033));
 
-        // 4. "Search" Action Button
-        const actionButtonWidth = containerWidth;
-        const actionButtonX = containerX;
-
+        const searchH = Math.max(50, rH(0.133));
         const showRouteWidget = createWidget(widget.BUTTON, {
-          x: actionButtonX,
+          x: containerX,
           y: currentY,
-          w: actionButtonWidth,
-          h: 64,
-          radius: 32,
+          w: containerWidth,
+          h: searchH,
+          radius: Math.round(searchH / 2),
           normal_color: 0x00e676,
           press_color: 0x00c853,
           text: "Search",
-          text_size: 24,
+          text_size: Math.max(16, rMin(0.05)),
           color: 0x000000,
         });
-
         showRouteWidget.addEventListener(event.CLICK_DOWN, () => {
           const freshGlobalData = getApp().globalData || {};
           const verifiedFrom = freshGlobalData["fromSelection"];
@@ -496,24 +504,23 @@ Page(
           }
         });
 
-        // 5. Side-by-Side "Saved Trips" & "Manage Favorites" Buttons
-        const secondaryGap = 12;
+        const secondaryGap = Math.max(8, rMin(0.025));
         const secondaryBtnW = Math.round((containerWidth - secondaryGap) / 2);
-        const secondaryRowY = currentY + 74;
+        const secondaryBtnH = Math.max(40, rH(0.104));
+        const secondaryRowY = currentY + searchH + Math.max(8, rH(0.021));
 
         const savedTripsButton = createWidget(widget.BUTTON, {
           x: containerX,
           y: secondaryRowY,
           w: secondaryBtnW,
-          h: 50,
-          radius: 20,
+          h: secondaryBtnH,
+          radius: Math.round(secondaryBtnH * 0.4),
           normal_color: 0x15432b,
           press_color: 0x1e5e3d,
           text: "Saved Trips",
-          text_size: 16,
+          text_size: Math.max(13, rMin(0.034)),
           color: 0x00e676,
         });
-
         savedTripsButton.addEventListener(event.CLICK_DOWN, () => {
           push({ url: "page/saved_trips" });
         });
@@ -522,33 +529,41 @@ Page(
           x: containerX + secondaryBtnW + secondaryGap,
           y: secondaryRowY,
           w: secondaryBtnW,
-          h: 50,
-          radius: 20,
+          h: secondaryBtnH,
+          radius: Math.round(secondaryBtnH * 0.4),
           normal_color: 0x1f3c5c,
           press_color: 0x2f557f,
           text: "Favorites",
-          text_size: 16,
+          text_size: Math.max(13, rMin(0.034)),
           color: 0xffffff,
         });
-
         favoritesButton.addEventListener(event.CLICK_DOWN, () => {
           push({ url: "page/favorites" });
         });
 
-        // 6. App Version Number at the Bottom
         const versionStr = `v${APP_VERSION}`;
+        const versionY = secondaryRowY + secondaryBtnH + Math.max(6, rH(0.017));
+        const versionH = Math.max(24, rH(0.066));
 
         createWidget(widget.TEXT, {
           x: containerX,
-          y: secondaryRowY + 58,
+          y: versionY,
           w: containerWidth,
-          h: 32,
+          h: versionH,
           color: 0xffffff,
-          text_size: 16,
+          text_size: Math.max(12, rMin(0.034)),
           align_h: align.CENTER_H,
           align_v: align.CENTER_V,
           text_style: text_style.NONE,
           text: versionStr,
+        });
+
+        createWidget(widget.TEXT, {
+          x: 0,
+          y: versionY + versionH + rH(0.13),
+          w: SCREEN_W,
+          h: rH(0.18),
+          text: "",
         });
       },
     })
