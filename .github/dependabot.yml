@@ -2,15 +2,33 @@ version: 2
 updates:
   - package-ecosystem: npm
     directory: /transport-timetable-app
+    open-pull-requests-limit: 5
     schedule:
       interval: daily
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
 
   - package-ecosystem: gradle
     directory: /transport-timetable-backend
+    open-pull-requests-limit: 5
     schedule:
       interval: daily
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
 
   - package-ecosystem: gradle
     directory: /transport-timetable-frontend
+    open-pull-requests-limit: 5
     schedule:
       interval: daily
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
