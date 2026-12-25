@@ -8,11 +8,11 @@
     "Save favorite places for quick reuse in future searches.",
     "Browse route maps and review journey information.",
     "Save trips.",
-    "User can start a trip and view the active trip details."
+    "User can start a trip and follow the active trip leg by leg."
   ],
   "appVersion": {
-    "code": 7,
-    "name": "1.0.6",
-    "buildVersion": "app-v1.1.0"
+    "code": 8,
+    "name": "1.0.7",
+    "buildVersion": "app-v1.1.1"
   }
 }
