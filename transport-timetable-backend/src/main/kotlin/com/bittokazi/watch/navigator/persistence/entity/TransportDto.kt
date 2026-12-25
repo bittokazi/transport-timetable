@@ -63,6 +63,7 @@ data class Plan(
 data class Itinerary(
     val start: String? = null,
     val end: String? = null,
+    val durationSeconds: Int? = null,
     val transfers: Int? = null,
     val legs: List<Leg>,
 )
@@ -77,11 +78,18 @@ data class Leg(
     val headsign: String? = null,
     val route: Route? = null,
     val distance: Double = 0.0,
+    val realTime: Boolean? = null,
+    val cancelled: Boolean? = null,
+    val tripId: String? = null,
+    val intermediateStops: List<StopCall>? = null,
+    val alerts: List<AlertInfo>? = null,
 )
 
 @Serializable
 data class LegTime(
     val scheduledTime: Long? = null,
+    val realTime: String? = null,
+    val scheduled: String? = null,
 )
 
 @Serializable
@@ -90,17 +98,39 @@ data class LegPlace(
     val stop: StopInfo? = null,
     val lat: Double? = null,
     val lon: Double? = null,
+    val track: String? = null,
+    val scheduledTrack: String? = null,
 )
 
 @Serializable
 data class StopInfo(
     val code: String? = null,
+    val stopId: String? = null,
+)
+
+@Serializable
+data class StopCall(
+    val name: String? = null,
+    val stopId: String? = null,
+    val arrival: String? = null,
+    val scheduledArrival: String? = null,
+    val departure: String? = null,
+    val scheduledDeparture: String? = null,
+    val track: String? = null,
+    val scheduledTrack: String? = null,
+)
+
+@Serializable
+data class AlertInfo(
+    val header: String? = null,
+    val description: String? = null,
 )
 
 @Serializable
 data class Route(
     val shortName: String? = null,
     val longName: String? = null,
+    val agencyName: String? = null,
 )
 
 // ==================================================
@@ -169,12 +199,17 @@ data class MotisNetworkLeg(
     val endTime: String? = null,
     val scheduledStartTime: String? = null,
     val scheduledEndTime: String? = null,
+    val realTime: Boolean? = null,
+    val cancelled: Boolean? = null,
+    val tripId: String? = null,
+    val agencyName: String? = null,
     val distance: Double = 0.0,
     val headsign: String? = null,
     val routeShortName: String? = null,
     val routeLongName: String? = null,
     val from: MotisNetworkPlace? = null,
     val to: MotisNetworkPlace? = null,
+    val intermediateStops: List<MotisNetworkPlace>? = null,
 )
 
 @Serializable
@@ -183,4 +218,10 @@ data class MotisNetworkPlace(
     val stopId: String? = null,
     val lat: Double? = null,
     val lon: Double? = null,
+    val track: String? = null,
+    val scheduledTrack: String? = null,
+    val arrival: String? = null,
+    val scheduledArrival: String? = null,
+    val departure: String? = null,
+    val scheduledDeparture: String? = null,
 )

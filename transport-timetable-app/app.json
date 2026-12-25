@@ -5,8 +5,8 @@
     "appName": "Transport Timetable",
     "appType": "app",
     "version": {
-      "code": 7,
-      "name": "1.0.6"
+      "code": 8,
+      "name": "1.0.7"
     },
     "icon": "icon.png",
     "vender": "zepp",
@@ -42,7 +42,8 @@
             "page/date_pick",
             "page/time_pick",
             "page/map_view",
-            "page/saved_trips"
+            "page/saved_trips",
+            "page/active_trip"
           ]
         },
         "app-side": {

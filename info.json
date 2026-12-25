@@ -1,5 +1,5 @@
 {
-  "version": "v1.4.2",
+  "version": "v1.4.3",
   "changeLogs": [
     "Current Location added.",
     "Search and select origin and destination locations for route planning.",
@@ -7,11 +7,12 @@
     "View available transport routes and trip details.",
     "Save favorite places for quick reuse in future searches.",
     "Browse route maps and review journey information.",
-    "Save trips."
+    "Save trips.",
+    "User can start a trip and follow the active trip leg by leg."
   ],
   "appVersion": {
-    "code": 7,
-    "name": "1.0.6",
-    "buildVersion": "app-v1.1.0"
+    "code": 8,
+    "name": "1.0.7",
+    "buildVersion": "app-v1.1.1"
   }
 }

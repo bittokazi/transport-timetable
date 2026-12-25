@@ -29,4 +29,5 @@ fun Application.module() {
     configureStorageModule()
     configureAppModule()
     configureHTTP()
+    applicationEventListeners()
 }
