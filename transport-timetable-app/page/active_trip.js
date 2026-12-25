@@ -20,6 +20,7 @@ const GRACE_MS = 10 * 60 * 1000;
 const PAUSE_CHUNK_MS = 2 * 60 * 1000;
 const FALLBACK_DURATION_MS = 25 * 60 * 1000;
 const PRE_END_VIBRATE_MS = 60 * 1000;
+const BANNER_DURATION_MS = 10 * 1000;
 
 let vibrator = null;
 try {
@@ -47,6 +48,18 @@ function formatDistance(meters) {
     if (!Number.isFinite(n) || n <= 0) return "";
     if (n >= 1000) return `${(n / 1000).toFixed(1)} km`;
     return `${Math.round(n)} m`;
+}
+
+function getTrackInfo(place) {
+    if (!place) return { track: "", changed: false };
+    const track = String(place.track || place.scheduledTrack || "").trim();
+    if (!track) return { track: "", changed: false };
+    const changed = Boolean(
+        place.track &&
+        place.scheduledTrack &&
+        String(place.track).trim() !== String(place.scheduledTrack).trim()
+    );
+    return { track, changed };
 }
 
 function getLegStartMs(leg) {
@@ -144,6 +157,20 @@ function buildInstructionText(leg, modeLower, fromName, toName, isLastLeg) {
     return `Take ${vehicle} (${verb}) to ${toName} from ${fromName}`;
 }
 
+function buildNextTransferHint(nextLeg) {
+    if (!nextLeg) return "";
+    const nextMode = String(nextLeg?.mode || nextLeg?.type || "walk").toLowerCase();
+    const nextIsWalk = nextMode === "walk" || nextMode === "foot";
+    const { track } = getTrackInfo(nextLeg?.from);
+
+    if (nextIsWalk) {
+        const dist = formatDistance(nextLeg?.distance);
+        return dist ? `Next: Walk ${dist}` : "Next: Walk";
+    }
+    const line = nextLeg?.route?.shortName || nextMode.toUpperCase();
+    return track ? `Next: ${line} · Tr ${track}` : `Next: ${line}`;
+}
+
 Page(
     BasePage({
         state: {
@@ -156,9 +183,13 @@ Page(
             manualLegIndex: null,
             notifiedEnds: {},
             arrivalNotified: false,
+            bannerText: null,
+            bannerTone: "warn", // "warn" | "success"
+            bannerUntilMs: 0,
             widgets: [],
             tickTimer: null,
             arrivalTimer: null,
+            bannerTimer: null,
             isEnding: false,
         },
 
@@ -174,6 +205,9 @@ Page(
             this.state.manualLegIndex = null;
             this.state.notifiedEnds = {};
             this.state.arrivalNotified = false;
+            this.state.bannerText = null;
+            this.state.bannerTone = "warn";
+            this.state.bannerUntilMs = 0;
             this.state.isEnding = false;
 
             if (param) {
@@ -200,6 +234,30 @@ Page(
                 clearTimeout(this.state.arrivalTimer);
                 this.state.arrivalTimer = null;
             }
+            if (this.state.bannerTimer) {
+                clearTimeout(this.state.bannerTimer);
+                this.state.bannerTimer = null;
+            }
+        },
+
+        showBanner(text, tone = "warn", durationMs = BANNER_DURATION_MS) {
+            const nowMs = Date.now();
+            this.state.bannerText = text;
+            this.state.bannerTone = tone;
+            this.state.bannerUntilMs = nowMs + durationMs;
+
+            if (this.state.bannerTimer) {
+                clearTimeout(this.state.bannerTimer);
+                this.state.bannerTimer = null;
+            }
+            this.state.bannerTimer = setTimeout(() => {
+                this.state.bannerTimer = null;
+                if (Date.now() >= this.state.bannerUntilMs) {
+                    this.state.bannerText = null;
+                    this.state.bannerUntilMs = 0;
+                    this.renderLegView();
+                }
+            }, durationMs);
         },
 
         scheduleArrivalTrigger(nowMs = Date.now()) {
@@ -225,7 +283,7 @@ Page(
             if (!this.state.arrivalNotified) {
                 this.state.arrivalNotified = true;
                 triggerShortVibration();
-                showToast({ content: "You have reached your destination" });
+                this.showBanner("Reached destination", "success", 12000);
             }
             return true;
         },
@@ -249,9 +307,17 @@ Page(
             if (msLeft > 0 && msLeft <= PRE_END_VIBRATE_MS && !this.state.notifiedEnds[key]) {
                 this.state.notifiedEnds[key] = true;
                 triggerShortVibration();
-                showToast({
-                    content: isLastLeg ? "Arriving in 1 min" : "Leg ending in 1 min",
-                });
+                const nextLeg = !isLastLeg ? legs[autoIdx + 1] : null;
+                const nextHint = buildNextTransferHint(nextLeg);
+                this.showBanner(
+                    isLastLeg
+                        ? "Arriving in 1 min"
+                        : nextHint
+                            ? `1 min · ${nextHint}`
+                            : "Leg ending in 1 min",
+                    "warn",
+                    BANNER_DURATION_MS
+                );
             }
         },
 
@@ -286,7 +352,7 @@ Page(
             this.state.widgets = [];
         },
 
-        endTrip(toastText = "Trip Ended") {
+        endTrip(toastText = "") {
             if (this.state.isEnding) return;
             this.state.isEnding = true;
 
@@ -294,7 +360,9 @@ Page(
             this.releaseScreenPause();
 
             if (toastText) {
-                showToast({ content: toastText });
+                try {
+                    showToast({ content: toastText });
+                } catch (_e) {}
             }
             back();
         },
@@ -357,12 +425,18 @@ Page(
             const hasReachedDestination =
                 this.state.tripEndMs !== null && nowMs >= this.state.tripEndMs;
 
+            if (this.state.bannerUntilMs && nowMs >= this.state.bannerUntilMs) {
+                this.state.bannerText = null;
+                this.state.bannerUntilMs = 0;
+            }
+            const hasBanner = Boolean(this.state.bannerText && nowMs < this.state.bannerUntilMs);
+
             // Top clock
             add(widget.TEXT, {
                 x: rW(0.1),
-                y: rH(isRound ? 0.06 : 0.03),
+                y: rH(isRound ? 0.055 : 0.025),
                 w: rW(0.8),
-                h: rH(0.07),
+                h: rH(0.068),
                 text: hasReachedDestination && !isManual
                     ? `${formatTime(nowMs)}  ·  Arrived`
                     : `${formatTime(nowMs)}  ·  Leg ${
@@ -380,31 +454,86 @@ Page(
                 align_v: align.CENTER_V,
             });
 
+            // Subtle in-page alert banner
+            if (hasBanner) {
+                const isSuccess = this.state.bannerTone === "success";
+                const bW = rW(isRound ? 0.74 : 0.84);
+                const bH = rH(0.068);
+                const bX = Math.round((W - bW) / 2);
+                const bY = rH(isRound ? 0.125 : 0.095);
+
+                add(widget.FILL_RECT, {
+                    x: bX,
+                    y: bY,
+                    w: bW,
+                    h: bH,
+                    radius: Math.round(bH / 2),
+                    color: isSuccess ? 0x113624 : 0x2b2110,
+                });
+
+                const bannerTextWidget = add(widget.TEXT, {
+                    x: bX + rW(0.02),
+                    y: bY,
+                    w: bW - rW(0.04),
+                    h: bH,
+                    text: `● ${this.state.bannerText}`,
+                    text_size: rW(0.031),
+                    color: isSuccess ? 0x00e676 : 0xffb74d,
+                    align_h: align.CENTER_H,
+                    align_v: align.CENTER_V,
+                    text_style: hmUI.text_style.ELLIPSIS,
+                });
+
+                bannerTextWidget.addEventListener(event.CLICK_DOWN, () => {
+                    this.state.bannerText = null;
+                    this.state.bannerUntilMs = 0;
+                    if (this.state.bannerTimer) {
+                        clearTimeout(this.state.bannerTimer);
+                        this.state.bannerTimer = null;
+                    }
+                    this.renderLegView();
+                });
+            }
+
             if (hasReachedDestination && !isManual) {
                 const destName =
                     this.state.to?.name ||
                     legs[legs.length - 1]?.to?.name ||
                     "your destination";
 
+                const cardW = rW(isRound ? 0.78 : 0.86);
+                const cardH = rH(0.32);
+                const cardX = Math.round((W - cardW) / 2);
+                const cardY = rH(hasBanner ? 0.22 : 0.18);
+
+                add(widget.FILL_RECT, {
+                    x: cardX,
+                    y: cardY,
+                    w: cardW,
+                    h: cardH,
+                    radius: Math.round(minDim * 0.05),
+                    color: 0x12261d,
+                });
+
                 add(widget.TEXT, {
-                    x: rW(0.08),
-                    y: rH(0.22),
-                    w: rW(0.84),
-                    h: rH(0.18),
+                    x: cardX + rW(0.04),
+                    y: cardY + rH(0.03),
+                    w: cardW - rW(0.08),
+                    h: rH(0.14),
                     text: "You have reached your destination",
-                    text_size: rW(0.052),
+                    text_size: rW(0.048),
                     color: 0x00e676,
                     align_h: align.CENTER_H,
                     align_v: align.CENTER_V,
                 });
 
                 add(widget.TEXT, {
-                    x: rW(0.1),
-                    y: rH(0.43),
-                    w: rW(0.8),
-                    h: rH(0.11),
+                    x: cardX + rW(0.04),
+                    y: cardY + rH(0.185),
+                    w: cardW - rW(0.08),
+                    h: rH(0.1),
                     text: destName,
-                    text_size: rW(0.042),
+                    text_size: rW(0.04),
                     color: 0xffffff,
                     align_h: align.CENTER_H,
                     align_v: align.CENTER_V,
@@ -415,7 +544,7 @@ Page(
                 const doneH = rH(0.13);
                 const doneBtn = add(widget.BUTTON, {
                     x: Math.round((W - doneW) / 2),
-                    y: rH(0.68),
+                    y: rH(0.69),
                     w: doneW,
                     h: doneH,
                     radius: Math.round(doneH / 2),
@@ -426,7 +555,7 @@ Page(
                     color: 0x000000,
                 });
                 doneBtn.addEventListener(event.CLICK_DOWN, () => {
-                    this.endTrip("Trip Completed");
+                    this.endTrip("");
                 });
                 return;
             }
@@ -438,6 +567,7 @@ Page(
             );
             const leg = legs[idx];
             const isLastLeg = idx === legs.length - 1;
+            const nextLeg = !isLastLeg ? legs[idx + 1] : null;
 
             const modeLower = String(leg?.mode || leg?.type || "walk").toLowerCase();
             const isWalk = modeLower === "walk" || modeLower === "foot";
@@ -452,7 +582,8 @@ Page(
             const legEndMs = getLegEndMs(leg);
             const fromName = leg?.from?.name || this.state.from?.name || "Origin";
             const toName = leg?.to?.name || this.state.to?.name || "Destination";
-            const track = leg?.from?.track || leg?.from?.scheduledTrack || "";
+            const fromTrack = getTrackInfo(leg?.from);
+            const toTrack = getTrackInfo(leg?.to);
 
             const minsToStart = legStartMs ? Math.ceil((legStartMs - nowMs) / 60000) : null;
             const timingLabel =
@@ -470,11 +601,13 @@ Page(
                 isLastLeg
             );
 
+            const shiftY = hasBanner ? rH(0.05) : 0;
+
             // Mode icon
-            const iconSize = Math.round(minDim * 0.15);
+            const iconSize = Math.round(minDim * (hasBanner ? 0.12 : 0.14));
             add(widget.IMG, {
                 x: Math.round((W - iconSize) / 2),
-                y: rH(0.145),
+                y: rH(0.14) + shiftY,
                 w: iconSize,
                 h: iconSize,
                 src: icon,
@@ -484,11 +617,11 @@ Page(
             // Line + direction (or Walk + distance)
             add(widget.TEXT, {
                 x: rW(0.08),
-                y: rH(0.315),
+                y: rH(0.292) + Math.round(shiftY * 0.6),
                 w: rW(0.84),
-                h: rH(0.075),
+                h: rH(0.068),
                 text: `${lineBadge} ${headsign}`.trim(),
-                text_size: rW(0.05),
+                text_size: rW(0.046),
                 color: 0xffffff,
                 align_h: align.CENTER_H,
                 align_v: align.CENTER_V,
@@ -498,11 +631,11 @@ Page(
             // Timing line
             add(widget.TEXT, {
                 x: rW(0.08),
-                y: rH(0.395),
+                y: rH(0.365) + Math.round(shiftY * 0.45),
                 w: rW(0.84),
-                h: rH(0.06),
+                h: rH(0.054),
                 text: timingLabel,
-                text_size: rW(0.036),
+                text_size: rW(0.035),
                 color: 0x00e676,
                 align_h: align.CENTER_H,
                 align_v: align.CENTER_V,
@@ -511,27 +644,48 @@ Page(
             // Short action summary
             add(widget.TEXT, {
                 x: rW(0.08),
-                y: rH(0.46),
+                y: rH(0.422) + Math.round(shiftY * 0.35),
                 w: rW(0.84),
-                h: rH(0.085),
+                h: rH(0.072),
                 text: instructionText,
-                text_size: rW(0.035),
+                text_size: rW(0.033),
                 color: 0xffaa00,
                 align_h: align.CENTER_H,
                 align_v: align.CENTER_V,
                 text_style: hmUI.text_style.ELLIPSIS,
             });
 
-            // Stop / Track detail
-            const fromLine = track ? `Stop: ${fromName} · Tr ${track}` : `From: ${fromName}`;
+            // Boarding stop + platform
+            const fromLine = fromTrack.track
+                ? `On: ${fromName} · Tr ${fromTrack.track}`
+                : `On: ${fromName}`;
             add(widget.TEXT, {
                 x: rW(0.09),
-                y: rH(0.55),
+                y: rH(0.498) + Math.round(shiftY * 0.25),
                 w: rW(0.82),
-                h: rH(0.06),
+                h: rH(0.055),
                 text: fromLine,
-                text_size: rW(0.033),
-                color: 0xdddddd,
+                text_size: rW(0.032),
+                color: fromTrack.changed ? 0xffaa00 : 0xdddddd,
+                align_h: align.CENTER_H,
+                align_v: align.CENTER_V,
+                text_style: hmUI.text_style.ELLIPSIS,
+            });
+
+            // Exit / transfer stop + platform (or next transfer hint)
+            const toLine = toTrack.track
+                ? `Off: ${toName} · Tr ${toTrack.track}`
+                : `Off: ${toName}`;
+            const nextHint = !isLastLeg ? buildNextTransferHint(nextLeg) : "";
+            const offDisplayText = nextHint ? `${toLine} (${nextHint})` : toLine;
+            add(widget.TEXT, {
+                x: rW(0.08),
+                y: rH(0.556) + Math.round(shiftY * 0.2),
+                w: rW(0.84),
+                h: rH(0.062),
+                text: offDisplayText,
+                text_size: rW(0.032),
+                color: toTrack.changed ? 0xffaa00 : 0x64b5f6,
                 align_h: align.CENTER_H,
                 align_v: align.CENTER_V,
                 text_style: hmUI.text_style.ELLIPSIS,
@@ -614,7 +768,7 @@ Page(
                 color: 0xffffff,
             });
             endBtn.addEventListener(event.CLICK_DOWN, () => {
-                this.endTrip("Trip Ended");
+                this.endTrip("");
             });
         },
 

@@ -5,10 +5,18 @@ import { getDeviceInfo } from "@zos/device";
 import { back, push } from "@zos/router";
 import { BasePage } from "@zeppos/zml/base-page";
 import { log } from "@zos/utils";
-import { setWakeUpRelaunch } from "@zos/display";
+import {
+  setWakeUpRelaunch,
+  pauseDropWristScreenOff,
+  resetDropWristScreenOff,
+  pausePalmScreenOff,
+  resetPalmScreenOff,
+} from "@zos/display";
 import { iconMap } from "./lib/image_map";
 import appConfig from "./../common/config";
 import { APP_VERSION } from "./../common/version";
+
+const LOADING_SCREEN_PAUSE_MS = 3 * 60 * 1000;
 
 const textIconMap = {
   walk: "WK",
@@ -23,12 +31,26 @@ const textIconMap = {
 
 const assetMap = iconMap;
 
+function safeCallDisplay(fn, arg) {
+  if (typeof fn !== "function") return;
+  try {
+    if (arg !== undefined) {
+      fn(arg);
+    } else {
+      fn();
+    }
+  } catch (e) {
+    log.error("Display screen-off control failed", e);
+  }
+}
+
 Page(
     BasePage({
       keepAlive: true,
       state: {
         clockTimer: null,
         layoutMetrics: null,
+        isLoadingPauseActive: false,
       },
       onInit(param) {
         try {
@@ -51,7 +73,24 @@ Page(
           }
         }
       },
+      pauseScreenOffForLoading() {
+        if (this.state.isLoadingPauseActive) return;
+        this.state.isLoadingPauseActive = true;
+        safeCallDisplay(pauseDropWristScreenOff, { duration: LOADING_SCREEN_PAUSE_MS });
+        safeCallDisplay(pausePalmScreenOff, { duration: LOADING_SCREEN_PAUSE_MS });
+      },
+      resetScreenOffAfterLoading() {
+        if (!this.state.isLoadingPauseActive) return;
+        this.state.isLoadingPauseActive = false;
+        safeCallDisplay(resetDropWristScreenOff);
+        safeCallDisplay(resetPalmScreenOff);
+      },
+      goBack() {
+        this.resetScreenOffAfterLoading();
+        back();
+      },
       onDestroy() {
+        this.resetScreenOffAfterLoading();
         if (this.state.clockTimer) {
           clearInterval(this.state.clockTimer);
           this.state.clockTimer = null;
@@ -221,6 +260,8 @@ Page(
         const showLoading = () => {
           if (loadingArc || loadingText) return;
 
+          this.pauseScreenOffForLoading();
+
           const spinnerSize = rW(0.1125);
           const spinnerX = Math.round((SCREEN_W - spinnerSize) / 2);
           const spinnerY = currentY + rH(0.09);
@@ -284,6 +325,7 @@ Page(
             } catch (_e) {}
             loadingText = null;
           }
+          this.resetScreenOffAfterLoading();
         };
 
         const renderUI = (data) => {
@@ -498,6 +540,7 @@ Page(
                 text: "",
               });
               cardHitbox.addEventListener(event.CLICK_DOWN, () => {
+                this.resetScreenOffAfterLoading();
                 push({
                   url: "page/route",
                   params: {
@@ -528,7 +571,7 @@ Page(
             text_size: rW(0.046),
             normal_color: 0x222222,
             press_color: 0x333333,
-            click_func: () => back(),
+            click_func: () => this.goBack(),
           });
 
           hmUI.createWidget(widget.TEXT, {
