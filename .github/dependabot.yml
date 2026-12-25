@@ -1,0 +1,16 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /transport-timetable-app
+    schedule:
+      interval: daily
+
+  - package-ecosystem: gradle
+    directory: /transport-timetable-backend
+    schedule:
+      interval: daily
+
+  - package-ecosystem: gradle
+    directory: /transport-timetable-frontend
+    schedule:
+      interval: daily
