@@ -146,6 +146,14 @@ Page(
 
         this.state.layoutMetrics = { SCREEN_W, SCREEN_H, isRound, rW, rH };
 
+        function getCircleChordWidth(centerY, insetRatio = 0.92) {
+          if (!isRound) return SCREEN_W * insetRatio;
+          const radius = SCREEN_H / 2;
+          const dy = Math.min(radius, Math.abs(centerY - radius));
+          const halfChord = Math.sqrt(Math.max(0, radius * radius - dy * dy));
+          return halfChord * 2 * insetRatio;
+        }
+
         const VISIBLE_ROWS = 3;
         const ITEM_H = Math.max(34, rH(0.088));
         const BTN_H = Math.max(30, Math.round(ITEM_H * 0.9));
@@ -424,23 +432,28 @@ Page(
           refreshInput();
         }
 
-        // Keyboard sizing and positioning packed cleanly under the list area
-        const keyboardStartY = rH(0.45);
-        const rowHeight = rH(0.075);
-        const keyGap = Math.max(2, rMin(0.006));
-        const keyMarginX = Math.round(minDim * (isRound ? 0.08 : 0.04));
-        const keyW = Math.max(
-            20,
+        // Larger, screen-relative keyboard keys bounded to the circular chord
+        const keyboardStartY = rH(0.415);
+        const rowHeight = rH(0.086);
+        const keyGap = Math.max(2, rMin(0.004));
+        const keyMarginX = Math.round(minDim * (isRound ? 0.065 : 0.035));
+        const baseKeyW = Math.max(
+            22,
             Math.floor((SCREEN_W - keyMarginX * 2 - keyGap * 8) / 9)
         );
-        const keyH = Math.round(rowHeight * 0.85);
-        const keyFontSize = Math.max(11, rMin(0.03));
-        const toggleFontSize = Math.max(9, rMin(0.023));
+        const keyH = Math.round(rowHeight * 0.88);
+        const keyFontSize = Math.max(13, rMin(0.034));
+        const toggleFontSize = Math.max(10, rMin(0.025));
 
-        function centerRow(keys) {
-          return Math.round(
-              (SCREEN_W - (keys.length * keyW + (keys.length - 1) * keyGap)) / 2
-          );
+        function getRowMetrics(keys, y) {
+          const count = keys.length;
+          const chordW = getCircleChordWidth(y + keyH / 2, isRound ? 0.94 : 0.92);
+          const maxRowW = Math.max(120, Math.min(SCREEN_W - keyMarginX * 2, chordW));
+          const fitKeyW = Math.floor((maxRowW - keyGap * (count - 1)) / count);
+          const w = Math.max(20, Math.min(baseKeyW, fitKeyW));
+          const totalW = count * w + (count - 1) * keyGap;
+          const startX = Math.round((SCREEN_W - totalW) / 2);
+          return { keyW: w, startX };
         }
 
         function renderKeyboard() {
@@ -477,17 +490,17 @@ Page(
               ];
 
           rows.forEach((row) => {
-            const startX = centerRow(row.keys);
+            const { keyW: rowKeyW, startX } = getRowMetrics(row.keys, row.y);
             row.keys.forEach((key, index) => {
               if (key === "") return;
 
               const isToggle = key === "?123" || key === "ABC";
               const btn = createWidget(widget.BUTTON, {
-                x: startX + index * (keyW + keyGap),
+                x: startX + index * (rowKeyW + keyGap),
                 y: row.y,
-                w: keyW,
+                w: rowKeyW,
                 h: keyH,
-                radius: Math.max(4, rMin(0.013)),
+                radius: Math.max(5, rMin(0.015)),
                 text: key,
                 text_size: isToggle ? toggleFontSize : keyFontSize,
                 normal_color: isToggle ? 0x1f3c5c : 0x2d2d2d,
@@ -509,26 +522,33 @@ Page(
           });
         }
 
-        // Control Row (BACK, SPACE, DEL) positioned safely below the 3 keyboard rows
-        const controlRowY = keyboardStartY + rowHeight * 3 + Math.max(3, rH(0.01));
-        const controlH = Math.max(28, Math.round(rowHeight * 0.85));
+        // Control Row (BACK, SPACE, DEL) fitted to the lower circular chord
+        const controlRowY = keyboardStartY + rowHeight * 3 + Math.max(4, rH(0.012));
+        const controlH = Math.max(32, Math.round(rowHeight * 0.86));
         const ctrlGap = Math.max(4, rMin(0.01));
 
-        const btnMargin = Math.round(minDim * (isRound ? 0.11 : 0.06));
-        const usableWidth = SCREEN_W - btnMargin * 2;
+        const ctrlChordW = getCircleChordWidth(
+            controlRowY + controlH / 2,
+            isRound ? 0.9 : 0.88
+        );
+        const usableWidth = Math.min(
+            SCREEN_W - Math.round(minDim * 0.12),
+            Math.round(ctrlChordW)
+        );
+        const btnMargin = Math.round((SCREEN_W - usableWidth) / 2);
         const backW = Math.round(usableWidth * 0.22);
         const delW = Math.round(usableWidth * 0.22);
         const spaceW = Math.max(40, usableWidth - backW - delW - ctrlGap * 2);
         const spaceX = btnMargin + backW + ctrlGap;
         const delX = spaceX + spaceW + ctrlGap;
-        const ctrlFontSize = Math.max(10, rMin(0.027));
+        const ctrlFontSize = Math.max(11, rMin(0.029));
 
         createWidget(widget.BUTTON, {
           x: btnMargin,
           y: controlRowY,
           w: backW,
           h: controlH,
-          radius: 6,
+          radius: 7,
           text: "BACK",
           text_size: ctrlFontSize,
           normal_color: 0x333333,
@@ -541,7 +561,7 @@ Page(
           y: controlRowY,
           w: spaceW,
           h: controlH,
-          radius: 6,
+          radius: 7,
           text: "SPACE",
           text_size: ctrlFontSize,
           normal_color: 0x222222,
@@ -554,7 +574,7 @@ Page(
           y: controlRowY,
           w: delW,
           h: controlH,
-          radius: 6,
+          radius: 7,
           text: "DEL",
           text_size: ctrlFontSize,
           normal_color: 0xaa2222,

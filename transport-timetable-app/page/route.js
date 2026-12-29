@@ -5,7 +5,14 @@ import { log } from "@zos/utils";
 import { getDeviceInfo } from "@zos/device";
 import { BasePage } from "@zeppos/zml/base-page";
 import { back, push } from "@zos/router";
-import { setWakeUpRelaunch, display } from "@zos/display";
+import {
+    setWakeUpRelaunch,
+    display,
+    pauseDropWristScreenOff,
+    resetDropWristScreenOff,
+    pausePalmScreenOff,
+    resetPalmScreenOff,
+} from "@zos/display";
 import { LocalStorage } from "@zos/storage";
 import { showToast } from "@zos/interaction";
 
@@ -13,6 +20,9 @@ import { iconMap } from "./lib/image_map";
 
 const SAVED_TRIPS_KEY = "saved_trips";
 const START_TRIP_GRACE_MS = 10 * 60 * 1000;
+const FALLBACK_KEEP_OPEN_MS = 25 * 60 * 1000;
+const PAUSE_CHUNK_MS = 2 * 60 * 1000;
+const MIN_PAUSE_CHUNK_MS = 15 * 1000;
 
 // --- Helper Functions for Time & Date Parsing ---
 function parseTimeValue(value) {
@@ -85,9 +95,27 @@ function getLegEndObj(step) {
     );
 }
 
+function safeCallDisplay(fn, arg) {
+    if (typeof fn !== "function") return;
+    try {
+        if (arg !== undefined) {
+            fn(arg);
+        } else {
+            fn();
+        }
+    } catch (e) {
+        log.error("Display policy call failed", e);
+    }
+}
+
 Page(
     BasePage({
-        state: {},
+        state: {
+            keepOpenUntilMs: 0,
+            keepOpenTimer: null,
+            isReleasingDisplay: false,
+            renderPageContentFn: null,
+        },
         onInit(param) {
             try {
                 setWakeUpRelaunch({
@@ -99,6 +127,10 @@ Page(
 
             this.state.hideSaveButton = false;
             this.state.expandedLegs = {};
+            this.state.keepOpenUntilMs = 0;
+            this.state.keepOpenTimer = null;
+            this.state.isReleasingDisplay = false;
+            this.state.renderPageContentFn = null;
 
             if (param) {
                 try {
@@ -115,6 +147,66 @@ Page(
                     log.error("Failed to parse navigation parameters", e);
                 }
             }
+        },
+        isKeepOpenActive(nowMs = Date.now()) {
+            return Boolean(
+                this.state.keepOpenUntilMs && nowMs < this.state.keepOpenUntilMs
+            );
+        },
+        clearKeepOpenTimer() {
+            if (this.state.keepOpenTimer) {
+                clearTimeout(this.state.keepOpenTimer);
+                this.state.keepOpenTimer = null;
+            }
+        },
+        scheduleKeepOpenExpiry(nowMs = Date.now()) {
+            this.clearKeepOpenTimer();
+            const remainingMs = this.state.keepOpenUntilMs - nowMs;
+            if (remainingMs <= 0) return;
+
+            this.state.keepOpenTimer = setTimeout(() => {
+                this.state.keepOpenTimer = null;
+                const checkNow = Date.now();
+                if (checkNow >= this.state.keepOpenUntilMs) {
+                    this.disableKeepOpenDisplay();
+                    showToast({ content: "Keep open ended" });
+                    if (typeof this.state.renderPageContentFn === "function") {
+                        this.state.renderPageContentFn();
+                    }
+                } else {
+                    this.syncKeepOpenDisplay(checkNow);
+                    this.scheduleKeepOpenExpiry(checkNow);
+                }
+            }, remainingMs);
+        },
+        syncKeepOpenDisplay(nowMs = Date.now()) {
+            const remainingMs = this.state.keepOpenUntilMs - nowMs;
+            if (remainingMs <= 0) {
+                this.disableKeepOpenDisplay();
+                return false;
+            }
+
+            this.state.isReleasingDisplay = false;
+            const chunkMs = Math.max(
+                MIN_PAUSE_CHUNK_MS,
+                Math.min(remainingMs, PAUSE_CHUNK_MS)
+            );
+            safeCallDisplay(pauseDropWristScreenOff, { duration: chunkMs });
+            safeCallDisplay(pausePalmScreenOff, { duration: chunkMs });
+            return true;
+        },
+        enableKeepOpenDisplay(deadlineMs, nowMs = Date.now()) {
+            this.state.keepOpenUntilMs = Math.max(nowMs + MIN_PAUSE_CHUNK_MS, deadlineMs);
+            this.syncKeepOpenDisplay(nowMs);
+            this.scheduleKeepOpenExpiry(nowMs);
+        },
+        disableKeepOpenDisplay() {
+            this.clearKeepOpenTimer();
+            this.state.keepOpenUntilMs = 0;
+            if (this.state.isReleasingDisplay) return;
+            this.state.isReleasingDisplay = true;
+            safeCallDisplay(resetDropWristScreenOff);
+            safeCallDisplay(resetPalmScreenOff);
         },
         loadSavedTrips() {
             try {
@@ -929,6 +1021,7 @@ Page(
                             press_color: 0xe69500,
                             color: 0x000000,
                             click_func: () => {
+                                refSelf.disableKeepOpenDisplay();
                                 push({
                                     url: "page/active_trip",
                                     params: {
@@ -937,6 +1030,52 @@ Page(
                                         to: refSelf.state.to,
                                     },
                                 });
+                            },
+                        })
+                    );
+
+                    currentY += btnH + btnGap;
+
+                    // KEEP THIS PAGE OPEN Toggle Button (directly under Start Trip)
+                    const isKeepOpen = refSelf.isKeepOpenActive(nowMs);
+                    const remainingMins = isKeepOpen
+                        ? Math.max(1, Math.ceil((refSelf.state.keepOpenUntilMs - nowMs) / 60000))
+                        : 0;
+
+                    trackWidget(
+                        hmUI.createWidget(widget.BUTTON, {
+                            x: btnX,
+                            y: currentY,
+                            w: btnW,
+                            h: btnH,
+                            radius: Math.round(btnH / 2),
+                            text: isKeepOpen ? `Keep Open (${remainingMins}m)` : "Keep Page Open",
+                            text_size: rW(0.041),
+                            normal_color: isKeepOpen ? 0x00897b : 0x3949ab,
+                            press_color: isKeepOpen ? 0x00695c : 0x283593,
+                            color: 0xffffff,
+                            click_func: () => {
+                                const clickNow = Date.now();
+                                if (refSelf.isKeepOpenActive(clickNow)) {
+                                    refSelf.disableKeepOpenDisplay();
+                                    showToast({ content: "Auto-off restored" });
+                                } else {
+                                    const deadlineMs =
+                                        tripEndMs !== null
+                                            ? tripEndMs + START_TRIP_GRACE_MS
+                                            : clickNow + FALLBACK_KEEP_OPEN_MS;
+                                    if (deadlineMs <= clickNow) {
+                                        showToast({ content: "Trip window ended" });
+                                        return;
+                                    }
+                                    refSelf.enableKeepOpenDisplay(deadlineMs, clickNow);
+                                    const minsLeft = Math.max(
+                                        1,
+                                        Math.ceil((refSelf.state.keepOpenUntilMs - clickNow) / 60000)
+                                    );
+                                    showToast({ content: `Open for ~${minsLeft}m` });
+                                }
+                                renderPageContent();
                             },
                         })
                     );
@@ -1018,6 +1157,7 @@ Page(
                         color: 0xffffff,
                         click_func: () => {
                             console.log("Go back button pressed");
+                            refSelf.disableKeepOpenDisplay();
                             back();
                         },
                     })
@@ -1037,20 +1177,48 @@ Page(
                 console.log("Trip page initialized correctly.");
             };
 
+            this.state.renderPageContentFn = renderPageContent;
             renderPageContent();
 
             if (!this.state.clockTimer) {
                 this.state.clockTimer = setInterval(() => {
+                    const tickNow = Date.now();
                     updateCurrentTime();
+                    if (this.state.keepOpenUntilMs) {
+                        if (tickNow >= this.state.keepOpenUntilMs) {
+                            this.disableKeepOpenDisplay();
+                        } else {
+                            this.syncKeepOpenDisplay(tickNow);
+                        }
+                    }
                     renderPageContent();
                 }, 60000);
             }
+        },
+        onResume() {
+            const nowMs = Date.now();
+            if (this.state.keepOpenUntilMs) {
+                if (nowMs >= this.state.keepOpenUntilMs) {
+                    this.disableKeepOpenDisplay();
+                } else {
+                    this.syncKeepOpenDisplay(nowMs);
+                    this.scheduleKeepOpenExpiry(nowMs);
+                }
+            }
+            if (typeof this.state.renderPageContentFn === "function") {
+                this.state.renderPageContentFn();
+            }
+        },
+        onHide() {
+            this.disableKeepOpenDisplay();
         },
         onDestroy() {
             if (this.state.clockTimer) {
                 clearInterval(this.state.clockTimer);
                 this.state.clockTimer = null;
             }
+            this.disableKeepOpenDisplay();
+            this.state.renderPageContentFn = null;
             this.clearDynamicWidgets();
         },
     })
