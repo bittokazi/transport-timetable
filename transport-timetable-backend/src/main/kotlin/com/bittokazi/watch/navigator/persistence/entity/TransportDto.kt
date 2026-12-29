@@ -41,7 +41,9 @@ data class PlanRequest(
     val toPlace: String,
     val numItineraries: Int = 5,
     val time: String? = null,
-    val arriveBy: String? = null,
+    val arriveBy: String? = "false",
+    val direction: String? = null, // "prev" | "next" | null
+    val includeIntermediateStops: Boolean = false,
 )
 
 @Serializable
@@ -137,7 +139,6 @@ data class Route(
 // MOTIS/Transitous API Response DTOs
 // ==================================================
 
-// UNTOUCHED: Kept exactly as original for search functionality
 @Serializable
 data class MotisLocation(
     val id: String? = null,
@@ -150,7 +151,6 @@ data class MotisLocation(
     val stop: Stop? = null,
 )
 
-// UNTOUCHED: Kept exactly as original for search functionality
 @Serializable
 data class Station(
     val id: String? = null,
@@ -160,7 +160,6 @@ data class Station(
     val coord: Coordinate? = null,
 )
 
-// UNTOUCHED: Kept exactly as original for search functionality
 @Serializable
 data class Stop(
     val id: String? = null,
@@ -170,14 +169,12 @@ data class Stop(
     val coord: Coordinate? = null,
 )
 
-// UNTOUCHED: Kept exactly as original for search functionality
 @Serializable
 data class Coordinate(
     val lat: Double? = null,
     val lon: Double? = null,
 )
 
-// FIXED: Cleaned up to explicitly parse the true JSON network payload shape
 @Serializable
 data class MotisItineraryResponse(
     val itineraries: List<MotisItinerary>? = null,

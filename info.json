@@ -1,5 +1,5 @@
 {
-  "version": "v1.4.3",
+  "version": "v1.4.4",
   "changeLogs": [
     "Current Location added.",
     "Search and select origin and destination locations for route planning.",
@@ -11,8 +11,8 @@
     "User can start a trip and follow the active trip leg by leg."
   ],
   "appVersion": {
-    "code": 8,
-    "name": "1.0.7",
-    "buildVersion": "app-v1.1.1"
+    "code": 9,
+    "name": "1.0.8",
+    "buildVersion": "app-v1.1.2"
   }
 }

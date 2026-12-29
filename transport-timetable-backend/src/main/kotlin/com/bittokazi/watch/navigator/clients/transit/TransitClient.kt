@@ -27,7 +27,45 @@ import org.slf4j.LoggerFactory
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
-import java.time.format.DateTimeParseException
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+
+object TransitTimeParser {
+    private val defaultZone: ZoneId = ZoneId.of("Europe/Berlin")
+
+    fun parseToInstant(raw: String?): Instant? {
+        if (raw.isNullOrBlank()) return null
+
+        val decoded = decodeUrlIfNeeded(raw.trim())
+
+        // 1. UTC instant (e.g. 2026-12-29T13:36:00Z)
+        runCatching { return Instant.parse(decoded) }
+
+        // 2. OffsetDateTime (e.g. 2026-12-29T14:36:00+01:00)
+        runCatching { return OffsetDateTime.parse(decoded, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant() }
+
+        // 3. ZonedDateTime (e.g. 2026-12-29T14:36:00+01:00[Europe/Berlin])
+        runCatching { return ZonedDateTime.parse(decoded, DateTimeFormatter.ISO_DATE_TIME).toInstant() }
+
+        // 4. Fallback for bare local timestamps without zone/offset
+        runCatching {
+            val withoutZone = decoded.substringBefore('[').substringBefore('+')
+            return LocalDateTime.parse(withoutZone, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+                .atZone(defaultZone)
+                .toInstant()
+        }
+
+        return null
+    }
+
+    private fun decodeUrlIfNeeded(value: String): String {
+        if (!value.contains('%')) return value
+        return runCatching { URLDecoder.decode(value, StandardCharsets.UTF_8.name()) }.getOrDefault(value)
+    }
+}
 
 class TransitClient(
     val transitClientConfig: TransitClientConfig,
@@ -43,7 +81,6 @@ class TransitClient(
                     },
                 )
             }
-            // Custom interceptor plugin for request/response logging
             install(createClientLogging("Custom${javaClass.name}Logging", log))
         }
 
@@ -62,8 +99,7 @@ class TransitClient(
             when (response.status) {
                 HttpStatusCode.OK -> {
                     val data: List<MotisLocation> = response.body()
-                    val results = data.map { mapLocationToOTP(it) }
-                    CallResult.Success(results)
+                    CallResult.Success(data.map { mapLocationToOTP(it) })
                 }
                 else -> {
                     log.error("Transit search failed with status: ${response.status}")
@@ -81,10 +117,11 @@ class TransitClient(
         toPlace: String,
         numItineraries: Int = 5,
         time: String? = null,
-        arriveBy: String? = null,
+        arriveBy: String? = "false",
     ): CallResult<MotisItineraryResponse, TransitClientErrorCode> {
         return try {
-            val sanitizedTime = sanitizeTimeParam(time)
+            val normalizedTime = normalizeTimeParam(time)
+            val forcedArriveBy = "false"
 
             val response = httpClient.get(transitClientConfig.baseUrl) {
                 url {
@@ -92,11 +129,10 @@ class TransitClient(
                     parameter("fromPlace", fromPlace)
                     parameter("toPlace", toPlace)
                     parameter("numItineraries", numItineraries)
-                    if (!sanitizedTime.isNullOrBlank()) {
-                        parameter("time", sanitizedTime)
-                    }
-                    if (!arriveBy.isNullOrBlank()) {
-                        parameter("arriveBy", arriveBy)
+                    parameter("detailedLegs", "false")
+                    parameter("arriveBy", forcedArriveBy)
+                    if (normalizedTime != null) {
+                        parameter("time", normalizedTime)
                     }
                 }
                 header(HttpHeaders.UserAgent, "Transport Timetable, v1, bitto.kazi@gmail.com")
@@ -104,12 +140,19 @@ class TransitClient(
             }
 
             when (response.status) {
-                HttpStatusCode.OK -> {
-                    val data: MotisItineraryResponse = response.body()
-                    CallResult.Success(data)
+                HttpStatusCode.OK -> CallResult.Success(response.body<MotisItineraryResponse>())
+                HttpStatusCode.NotFound -> {
+                    val bodyText = runCatching { response.body<String>() }.getOrDefault("")
+                    log.warn("Transit plan returned 404 Not Found: {}", bodyText)
+                    if (bodyText.contains("Could not find timetable location", ignoreCase = true)) {
+                        CallResult.Failure(TransitClientErrorCode.INVALID_LOCATION)
+                    } else {
+                        CallResult.Failure(TransitClientErrorCode.SERVICE_ERROR)
+                    }
                 }
                 else -> {
-                    log.error("Transit plan failed with status: ${response.status}, {}", response.body<String>())
+                    val bodyText = runCatching { response.body<String>() }.getOrDefault("")
+                    log.error("Transit plan failed with status: ${response.status}, {}", bodyText)
                     CallResult.Failure(TransitClientErrorCode.SERVICE_ERROR)
                 }
             }
@@ -119,73 +162,38 @@ class TransitClient(
         }
     }
 
-    private fun sanitizeTimeParam(time: String?): String? {
-        if (time.isNullOrBlank()) {
+    private fun normalizeTimeParam(time: String?): String? {
+        if (time.isNullOrBlank()) return null
+        val instant = TransitTimeParser.parseToInstant(time)
+        if (instant == null) {
+            log.warn("Ignoring unparseable transit time parameter: {}", time)
             return null
         }
-
-        val decoded = if (time.contains('%')) {
-            try {
-                URLDecoder.decode(time.trim(), StandardCharsets.UTF_8.name())
-            } catch (e: Exception) {
-                log.warn("Failed to URL-decode transit time parameter: {}. Reason: {}", time, e.message)
-                time.trim()
-            }
-        } else {
-            time.trim()
-        }
-
-        return try {
-            Instant.parse(decoded)
-            decoded
-        } catch (e: DateTimeParseException) {
-            log.warn("Ignoring invalid transit time parameter: {} (raw: {}). Reason: {}", decoded, time, e.message)
-            null
-        }
+        return instant.toString()
     }
 
     private fun mapLocationToOTP(loc: MotisLocation): PlaceResponse {
-        var lat: Double?
-        var lon: Double?
-
-        val id: String?
-        val name: String?
-
-        when (val station = loc.station) {
-            is Station -> {
-                lat = station.latitude
-                    ?: station.coord?.lat
-
-                lon = station.longitude
-                    ?: station.coord?.lon
-
-                id = station.id
-                name = station.name ?: "Unknown"
+        val (id, name, lat, lon) = when (val station = loc.station) {
+            is Station -> Quad(
+                station.id,
+                station.name ?: "Unknown",
+                station.latitude ?: station.coord?.lat,
+                station.longitude ?: station.coord?.lon,
+            )
+            else -> when (val stop = loc.stop) {
+                is Stop -> Quad(
+                    stop.id,
+                    stop.name ?: "Unknown",
+                    stop.latitude ?: stop.coord?.lat,
+                    stop.longitude ?: stop.coord?.lon,
+                )
+                else -> Quad(
+                    loc.id,
+                    loc.name ?: "Unknown",
+                    loc.latitude ?: loc.lat,
+                    loc.longitude ?: loc.lon,
+                )
             }
-
-            else ->
-                when (val stop = loc.stop) {
-                    is Stop -> {
-                        lat = stop.latitude
-                            ?: stop.coord?.lat
-
-                        lon = stop.longitude
-                            ?: stop.coord?.lon
-
-                        id = stop.id
-                        name = stop.name ?: "Unknown"
-                    }
-                    else -> {
-                        lat = loc.latitude
-                            ?: loc.lat
-
-                        lon = loc.longitude
-                            ?: loc.lon
-
-                        id = loc.id
-                        name = loc.name ?: "Unknown"
-                    }
-                }
         }
 
         return PlaceResponse(
@@ -193,18 +201,19 @@ class TransitClient(
             name = name,
             lat = lat,
             lon = lon,
-            stops =
-                listOf(
-                    StopResponse(
-                        gtfsId = id,
-                        name = name,
-                        code = id,
-                        lat = lat,
-                        lon = lon,
-                    ),
+            stops = listOf(
+                StopResponse(
+                    gtfsId = id,
+                    name = name,
+                    code = id,
+                    lat = lat,
+                    lon = lon,
                 ),
+            ),
         )
     }
+
+    private data class Quad(val id: String?, val name: String, val lat: Double?, val lon: Double?)
 }
 
 data class TransitClientConfig(

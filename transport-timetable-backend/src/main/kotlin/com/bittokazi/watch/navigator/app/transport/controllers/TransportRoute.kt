@@ -34,23 +34,14 @@ fun Application.transportRoute() {
     val log: Logger = LoggerFactory.getLogger(javaClass)
 
     val transportService: TransportService by dependencies
-
     val validationService: ValidationService by dependencies
-
     val validationConfiguration: ValidationConfiguration by dependencies
-
     val versionValidationService: VersionValidationService by dependencies
 
     routing {
         authenticate {
-            // Search endpoint - GET /api/v1/transport/search?query=...
             get(TRANSPORT_SEARCH) {
-                scopeCheck(
-                    listOf(
-                        ScopeEnum.USER_TRANSPORT_SEARCH,
-                    ),
-                    call,
-                ) {
+                scopeCheck(listOf(ScopeEnum.USER_TRANSPORT_SEARCH), call) {
                     val query = call.request.queryParameters["query"]
 
                     when (query.isNullOrEmpty()) {
@@ -74,14 +65,9 @@ fun Application.transportRoute() {
                 }
             }
 
-            // Plan endpoint - GET /api/v1/transport/plan?from=...&to=...&time=...&arriveBy=...
+            // Plan endpoint - GET /api/v1/transport/plan?from=...&to=...&time=...&direction=prev|next
             get(TRANSPORT_PLAN) {
-                scopeCheck(
-                    listOf(
-                        ScopeEnum.USER_TRANSPORT_PLAN,
-                    ),
-                    call,
-                ) {
+                scopeCheck(listOf(ScopeEnum.USER_TRANSPORT_PLAN), call) {
                     when (val principal = call.principal<JWTPrincipal>()) {
                         is JWTPrincipal ->
                             handlePlanRequest(
@@ -100,29 +86,19 @@ fun Application.transportRoute() {
                 }
             }
 
-            // Map endpoint - GET /api/v1/transport/map?...
             get(TRANSPORT_MAP) {
-                scopeCheck(
-                    listOf(
-                        ScopeEnum.USER_TRANSPORT_MAP,
-                    ),
-                    call,
-                ) {
-                    // Preserve repeated query params such as style, markers, and path.
+                scopeCheck(listOf(ScopeEnum.USER_TRANSPORT_MAP), call) {
                     val queryString = call.request.queryParameters.entries()
-                        .flatMap { (key, values) ->
-                            values.map { value -> "$key=$value" }
-                        }
+                        .flatMap { (key, values) -> values.map { value -> "$key=$value" } }
                         .joinToString("&")
 
                     when (val result = transportService.getStaticMap(queryString)) {
-                        is CallResult.Success -> {
+                        is CallResult.Success ->
                             call.respondBytes(
                                 bytes = result.outcome,
                                 contentType = ContentType.Image.PNG,
                                 status = HttpStatusCode.OK,
                             )
-                        }
 
                         is CallResult.Failure -> handleErrorResponse(result)
                     }
@@ -142,103 +118,101 @@ private suspend fun RoutingContext.handlePlanRequest(
     validationConfiguration: ValidationConfiguration,
 ) {
     val version = call.request.queryParameters["version"]
-    val isValidVersion = versionValidationService.isVersionValid(version)
-
-    when (isValidVersion) {
-        true -> {
-            validationService.isValid(principal.subject?.toLongOrNull() ?: -1)
-                .let { isValid ->
-                    when (isValid) {
-                        is CallResult.Success -> {
-                            when (isValid.outcome) {
-                                true -> {
-                                    handleValidPlanRequest(transportService, validationService, principal)
-                                }
-
-                                false ->
-                                    call.respond(
-                                        status = HttpStatusCode.UnprocessableEntity,
-                                        message =
-                                            mapOf(
-                                                "error" to "limit_reached",
-                                                "message" to "You have reached limit ${validationConfiguration.limit} " +
-                                                        "monthly trip planner calls.",
-                                            ),
-                                    )
-                            }
-                        }
-
-                        is CallResult.Failure ->
-                            handleErrorResponse(
-                                CallResult.Failure<Any, TransportServiceError>(TransportServiceError.PLAN_FAILED),
-                            )
-                    }
-                }
-        }
-
-        false -> call.respond(
+    if (!versionValidationService.isVersionValid(version)) {
+        call.respond(
             status = HttpStatusCode.UpgradeRequired,
             message = mapOf(
                 "error" to "version_not_supported",
                 "message" to "Please update your app to the latest version.",
             ),
         )
+        return
+    }
+
+    val userId = principal.subject?.toLongOrNull() ?: -1L
+    when (val isValid = validationService.isValid(userId)) {
+        is CallResult.Success -> {
+            if (isValid.outcome) {
+                handleValidPlanRequest(transportService, validationService, userId)
+            } else {
+                call.respond(
+                    status = HttpStatusCode.UnprocessableEntity,
+                    message = mapOf(
+                        "error" to "limit_reached",
+                        "message" to "You have reached limit ${validationConfiguration.limit} " +
+                                "monthly trip planner calls.",
+                    ),
+                )
+            }
+        }
+
+        is CallResult.Failure ->
+            handleErrorResponse(
+                CallResult.Failure<Any, TransportServiceError>(TransportServiceError.PLAN_FAILED),
+            )
     }
 }
 
 private suspend fun RoutingContext.handleValidPlanRequest(
     transportService: TransportService,
     validationService: ValidationService,
-    principal: JWTPrincipal,
+    userId: Long,
 ) {
     val from = call.request.queryParameters["from"]
     val to = call.request.queryParameters["to"]
     val time = call.request.queryParameters["time"]
-    val arriveBy = call.request.queryParameters["arriveBy"]
+    val direction = call.request.queryParameters["direction"]
+    val includeIntermediateStops =
+        call.request.queryParameters["includeIntermediateStops"]?.toBooleanStrictOrNull() ?: true
 
-    when (from.isNullOrEmpty() || to.isNullOrEmpty()) {
-        true ->
+    if (from.isNullOrEmpty() || to.isNullOrEmpty()) {
+        call.respond(
+            status = HttpStatusCode.BadRequest,
+            message = mapOf("error" to "missing from/to"),
+        )
+        return
+    }
+
+    when (
+        val result = transportService.plan(
+            from = from,
+            to = to,
+            time = time,
+            arriveBy = "false",
+            direction = direction,
+            includeIntermediateStops = includeIntermediateStops,
+        )
+    ) {
+        is CallResult.Success -> {
+            validationService.countUp(userId)
             call.respond(
-                status = HttpStatusCode.BadRequest,
-                message = mapOf("error" to "missing from/to"),
+                status = HttpStatusCode.OK,
+                message = result.outcome,
             )
+        }
 
-        else ->
-            when (val result = transportService.plan(from, to, time, arriveBy)) {
-                is CallResult.Success -> {
-                    validationService.countUp(
-                        principal.subject?.toLongOrNull() ?: -1,
-                    )
-
-                    call.respond(
-                        status = HttpStatusCode.OK,
-                        message = result.outcome,
-                    )
-                }
-
-                is CallResult.Failure -> handleErrorResponse(result)
-            }
+        is CallResult.Failure -> handleErrorResponse(result)
     }
 }
 
 private suspend fun RoutingContext.handleErrorResponse(callResult: CallResult.Failure<*, TransportServiceError>) {
     when (callResult.errorCode) {
-        TransportServiceError.SEARCH_FAILED ->
-            call.respond(
-                status = HttpStatusCode.InternalServerError,
-                message = callResult,
-            )
+        TransportServiceError.SEARCH_FAILED,
+        TransportServiceError.PLAN_FAILED,
+        TransportServiceError.MAP_FAILED,
+            -> call.respond(
+            status = HttpStatusCode.InternalServerError,
+            message = callResult,
+        )
 
-        TransportServiceError.PLAN_FAILED ->
+        TransportServiceError.LOCATION_NOT_FOUND ->
             call.respond(
-                status = HttpStatusCode.InternalServerError,
-                message = callResult,
-            )
-
-        TransportServiceError.MAP_FAILED ->
-            call.respond(
-                status = HttpStatusCode.InternalServerError,
-                message = callResult,
+                status = HttpStatusCode.NotFound,
+                message = mapOf(
+                    "error" to "location_not_found",
+                    "message" to "The specified location could not be found. If you used saved locations and" +
+                            " it was working previously, please remove and re-add the location and try again.",
+                ),
             )
     }
 }
