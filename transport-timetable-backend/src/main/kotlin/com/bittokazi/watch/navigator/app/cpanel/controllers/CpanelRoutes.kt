@@ -1,26 +1,29 @@
 package com.bittokazi.watch.navigator.app.cpanel.controllers
 
-import com.bittokazi.ktor.auth.services.DefaultTemplateCustomizerFactory
-import com.bittokazi.ktor.auth.services.TemplateCustomizerFactory
 import com.github.mustachejava.DefaultMustacheFactory
+import com.github.mustachejava.MustacheFactory
 import io.ktor.http.ContentType
-import io.ktor.server.application.*
-import io.ktor.server.http.content.staticResources
-import io.ktor.server.mustache.*
-import io.ktor.server.plugins.di.dependencies
-import io.ktor.server.response.*
-import io.ktor.server.routing.*
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.http.content.staticFiles
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.head
+import io.ktor.server.routing.routing
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import java.io.File
 import java.io.StringWriter
 
 fun Application.cpanelRoutes() {
     val log: Logger = LoggerFactory.getLogger(javaClass)
 
-    val templateCustomizerFactory: TemplateCustomizerFactory by dependencies
+    val templateCustomizerFactory = DefaultMustacheFactory(
+        File("/static"),
+    )
 
     routing {
-        staticResources("/app-static", "static/cpanel")
+        staticFiles("/app-static", File("/static/cpanel"))
     }
 
     routing {
@@ -62,14 +65,14 @@ fun Application.cpanelRoutes() {
 }
 
 private suspend fun respondCpanelTemplate(
-    factory: TemplateCustomizerFactory,
+    factory: MustacheFactory,
     call: ApplicationCall,
     template: String,
     model: Any,
 ) {
     val html =
         StringWriter().also {
-            factory.getFactory(call).compile(template)
+            factory.compile(template)
                 .execute(it, model)
                 .flush()
         }.toString()
