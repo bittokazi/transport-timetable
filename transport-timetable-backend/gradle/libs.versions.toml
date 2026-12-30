@@ -1,23 +1,23 @@
 [versions]
-exposed = "1.2.0"
-h2 = "2.3.232"
+exposed = "1.6.2"
+h2 = "2.6.260"
 koin = "3.5.6"
-kotlin = "2.3.20"
-ktor = "3.5.2"
-logback = "1.5.27"
-postgres = "42.7.8"
+kotlin = "2.5.0"
+ktor = "3.6.3"
+logback = "1.6.10"
+postgres = "42.7.15"
 hikari = "4.0.3"
 flyway = "9.22.3"
 bcrypt = "0.10.2"
-nimbus-jose-jwt = "10.6"
+nimbus-jose-jwt = "10.11.1"
 ktor-oauth-authorization-server = "1.4.2"
 
 [libraries]
-ktor-server-rate-limiting = { module = "io.github.flaxoos:ktor-server-rate-limiting", version = "2.2.1" }
-ktor-server-task-scheduling-core = { module = "io.github.flaxoos:ktor-server-task-scheduling-core", version = "2.2.1" }
-ktor-server-task-scheduling-redis = { module = "io.github.flaxoos:ktor-server-task-scheduling-redis", version = "2.2.1" }
-ktor-server-task-scheduling-mongodb = { module = "io.github.flaxoos:ktor-server-task-scheduling-mongodb", version = "2.2.1" }
-ktor-server-task-scheduling-jdbc = { module = "io.github.flaxoos:ktor-server-task-scheduling-jdbc", version = "2.2.1" }
+ktor-server-rate-limiting = { module = "io.github.flaxoos:ktor-server-rate-limiting", version = "2.6.0" }
+ktor-server-task-scheduling-core = { module = "io.github.flaxoos:ktor-server-task-scheduling-core", version = "2.6.0" }
+ktor-server-task-scheduling-redis = { module = "io.github.flaxoos:ktor-server-task-scheduling-redis", version = "2.6.0" }
+ktor-server-task-scheduling-mongodb = { module = "io.github.flaxoos:ktor-server-task-scheduling-mongodb", version = "2.6.0" }
+ktor-server-task-scheduling-jdbc = { module = "io.github.flaxoos:ktor-server-task-scheduling-jdbc", version = "2.6.0" }
 ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
 ktor-server-websockets = { module = "io.ktor:ktor-server-websockets", version.ref = "ktor" }
 koin-ktor = { module = "io.insert-koin:koin-ktor", version.ref = "koin" }
