@@ -180,7 +180,7 @@ private suspend fun RoutingContext.handleValidPlanRequest(
             time = time,
             arriveBy = "false",
             direction = direction,
-            includeIntermediateStops = includeIntermediateStops,
+            includeIntermediateStops = true,
         )
     ) {
         is CallResult.Success -> {
