@@ -65,7 +65,7 @@ dependencies {
     implementation(libs.ktor.server.di)
     implementation(libs.ktor.oauth.authorization.server)
     implementation(libs.ktor.server.call.logging)
-    implementation("org.eclipse.angus:jakarta.mail:2.0.4")
+    implementation("org.eclipse.angus:jakarta.mail:2.0.5")
 
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.kotlin.test.junit)
